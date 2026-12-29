@@ -1,3 +1,4 @@
+# Modified from MMCV to build only the voxelization and scatter CUDA extension.
 import os
 from pkg_resources import DistributionNotFound, get_distribution, parse_version
 from setuptools import find_packages, setup

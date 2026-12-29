@@ -1,3 +1,4 @@
+// Modified from MMCV to register only the voxelization and scatter CUDA kernels.
 #include "pytorch_cpp_helper.hpp"
 #include "pytorch_device_registry.hpp"
 

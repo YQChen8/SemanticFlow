@@ -6,6 +6,8 @@
 
 Which points in two LiDAR scans belong to the same moving car? SemanticFlow learns a joint answer from unlabeled scans. A coarse split between foreground and background gives the model a starting point. As it refines point motion, it also updates the instance masks.
 
+**Before reusing code**, check the [BSD 3-Clause license](LICENSE) and [third-party notices](THIRD_PARTY.md). Some components have separate terms or unresolved permissions, including parts of the training loss and Argoverse preprocessing.
+
 [![A pair of scans goes through coarse segmentation, shared feature extraction and a two-head decoder](assets/docs/semanticflow.png)](https://arxiv.org/html/2503.14837v1)
 
 *Figure 2 of the [preprint](https://arxiv.org/html/2503.14837v1). The two prediction heads share a recurrent decoder. Object masks constrain the motion of points on the same object, and motion helps refine the masks.*

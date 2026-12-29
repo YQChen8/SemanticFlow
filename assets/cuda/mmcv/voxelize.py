@@ -1,4 +1,5 @@
 # Copyright (c) OpenMMLab. All rights reserved.
+# Modified from MMCV to load the standalone voxelization extension with an inline loader.
 from typing import Any, List, Tuple, Union
 
 import torch

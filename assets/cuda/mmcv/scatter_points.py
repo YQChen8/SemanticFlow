@@ -1,4 +1,5 @@
 # Copyright (c) OpenMMLab. All rights reserved.
+# Modified from MMCV to load the standalone scatter extension with an inline loader.
 from typing import Any, List, Optional, Tuple
 
 import torch

@@ -1,3 +1,7 @@
+# Portions of the pillar encoder and padding helpers come from MMDetection3D.
+# Copyright (c) OpenMMLab. All rights reserved.
+# Modified to use the standalone voxelization and scatter operations.
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F

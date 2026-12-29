@@ -1,4 +1,5 @@
 // Copyright (c) OpenMMLab. All rights reserved
+// Modified from MMCV to expose only voxelization and scatter bindings to Python.
 #include <torch/extension.h>
 
 #include "pytorch_cpp_helper.hpp"

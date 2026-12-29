@@ -102,6 +102,10 @@ def is_ground_points(
     ) | (np.array(global_point_cloud[:, 2] - ground_height_values) < 0)
     return is_ground_boolean_arr
 
+# The next two functions adapt the Waymo frame utilities to parse flow labels
+# and return them alongside the corresponding points and camera projections.
+# Copyright 2019 The Waymo Open Dataset Authors.
+# Licensed under the Apache License, Version 2.0.
 def convert_range_image_to_point_cloud(
     frame,
     range_images,
