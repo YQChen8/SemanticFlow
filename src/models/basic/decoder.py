@@ -222,47 +222,32 @@ class ConvWithNorms(nn.Module):
         return self.nonlinearity(batchnorm_res)
     
 
-#12445016
 class MaskConvGRUDecoder(nn.Module):
 
-    def __init__(self, pseudoimage_channels: int = 64, num_iters: int = 4, num_classes: int = 64): # 12445016 num_iters: int = 4
+    def __init__(self, pseudoimage_channels: int = 64, num_iters: int = 4, num_classes: int = 64):
         super().__init__()
-        self.num_classes = num_classes   
+        self.num_classes = num_classes
 
         self.offset_encoder = nn.Linear(3, pseudoimage_channels)
 
-        # ConvGRU层
         self.gru = ConvGRU(input_dim=pseudoimage_channels, hidden_dim=pseudoimage_channels * 2)
-
-        # Decoder部分，包括流预测
         self.decoder = nn.Sequential(
-            nn.Linear(pseudoimage_channels * 3, pseudoimage_channels // 2), 
+            nn.Linear(pseudoimage_channels * 3, pseudoimage_channels // 2),
             nn.GELU(),
-            nn.Linear(pseudoimage_channels // 2, 3)  # 流预测输出
+            nn.Linear(pseudoimage_channels // 2, 3)
         )
-              
-
-        # 添加无监督分类的线性层
         self.classifier_decoder = nn.Sequential(
             nn.Linear(pseudoimage_channels * 3, num_classes)
-            # nn.Linear(pseudoimage_channels * 3, pseudoimage_channels * 2), 
-            # nn.GELU(),
-            # nn.Linear(pseudoimage_channels * 2, pseudoimage_channels),
-            # nn.GELU(),
-            # nn.Linear(pseudoimage_channels, num_classes)
         )
-
-
         self.num_iters = num_iters
 
     def forward_single(self, before_pseudoimage: torch.Tensor,
                        after_pseudoimage: torch.Tensor,
                        point_offsets: torch.Tensor,
-                       voxel_coords: torch.Tensor) -> Dict[str, torch.Tensor]:
+                       voxel_coords: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
         voxel_coords = voxel_coords.long()
 
         after_voxel_vectors = after_pseudoimage[:, voxel_coords[:, 1], voxel_coords[:, 2]].T
-        # print('before_pseudoimage',before_pseudoimage.shape)
         before_voxel_vectors = before_pseudoimage[:, voxel_coords[:, 1], voxel_coords[:, 2]].T
 
         concatenated_vectors = torch.cat([before_voxel_vectors, after_voxel_vectors], dim=1)
@@ -285,7 +270,7 @@ class MaskConvGRUDecoder(nn.Module):
 
     def forward(self, before_pseudoimages: torch.Tensor,
                 after_pseudoimages: torch.Tensor,
-                voxelizer_infos: List[Dict[str, torch.Tensor]]) -> List[Dict[str, torch.Tensor]]:
+                voxelizer_infos: List[Dict[str, torch.Tensor]]) -> Tuple[List[torch.Tensor], List[torch.Tensor]]:
 
         flow_results = []
         mask_results_0 = []

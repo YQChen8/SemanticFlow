@@ -15,19 +15,20 @@ import numpy as np
 import fire, time
 import open3d as o3d
 import os, sys
-import matplotlib.pyplot as plt
 
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 sys.path.append(BASE_DIR)
+from src.frame_index import pair_indices
 from src.utils.mics import HDF5Data, flow_to_rgb
-from src.utils.o3d_view import MyVisualizer, color_map
+from src.utils.o3d_view import color_map
 
 def save_point_cloud(pcd, filename):
     """Save the point cloud to a file."""
-    o3d.io.write_point_cloud(filename, pcd)
+    if not o3d.io.write_point_cloud(filename, pcd):
+        raise OSError(f"Could not write {filename}.")
 
 def check_flow(
-    data_dir: str = "/home/kin/data/av2/preprocess/sensor/mini",
+    data_dir: str = "data/av2/preprocess/sensor/val",
     res_name: str = "flow",  # "flow", "flow_est"
     start_id: int = 0,
     output_dir: str = "output",  # Directory to save point clouds
@@ -35,7 +36,7 @@ def check_flow(
     os.makedirs(output_dir, exist_ok=True)  # Create output directory if it doesn't exist
     dataset = HDF5Data(data_dir, vis_name=res_name, flow_view=True)
 
-    for data_id in range(start_id, len(dataset)):
+    for data_id in pair_indices(dataset.data_index, start_id):
         data = dataset[data_id]
         now_scene_id = data['scene_id']
         print(f"Processing id: {data_id}, scene_id: {now_scene_id}, timestamp: {data['timestamp']}")
@@ -61,164 +62,79 @@ def check_flow(
         save_point_cloud(pcd1, os.path.join(output_dir, f"pc1_{data_id}.ply"))
         save_point_cloud(pcd2, os.path.join(output_dir, f"pc0_flow_{data_id}.ply"))
 
+def instance_colors(labels):
+    """Map the observed instance IDs to the original HSV palette in scan order."""
+    unique, inverse = np.unique(labels.astype(int), return_inverse=True)
+    palette = [
+        colorsys.hsv_to_rgb(i / len(unique), 0.9, 0.8) if label > 0 else (0.5, 0.5, 0.5)
+        for i, label in enumerate(unique)
+    ]
+    return np.asarray(palette)[inverse]
+
+
+def save_flow_arrows(points, flow, colors, dynamic, filename):
+    """Orient Open3D's +Z arrow along each nonzero dynamic displacement."""
+    mesh = o3d.geometry.TriangleMesh()
+    for i in np.flatnonzero(dynamic):
+        direction = flow[i] / np.linalg.norm(flow[i])
+        axis = np.cross([0.0, 0.0, 1.0], direction)
+        sine = np.linalg.norm(axis)
+        if sine > 1e-8:
+            rotation = axis / sine * np.arctan2(sine, direction[2])
+        else:
+            rotation = [np.pi if direction[2] < 0 else 0.0, 0.0, 0.0]
+        arrow = o3d.geometry.TriangleMesh.create_arrow(
+            cone_radius=0.025, cone_height=0.05, cylinder_radius=0.0125, cylinder_height=0.1
+        )
+        arrow.rotate(o3d.geometry.get_rotation_matrix_from_axis_angle(rotation), center=(0, 0, 0))
+        arrow.translate(points[i, :3])
+        arrow.paint_uniform_color(colors[i])
+        mesh += arrow
+    if not mesh.is_empty() and not o3d.io.write_triangle_mesh(filename, mesh):
+        raise OSError(f"Could not write {filename}.")
+
+
 def vis(
-    data_dir: str = "/home/kin/data/av2/preprocess/sensor/mini",
+    data_dir: str = "data/av2/preprocess/sensor/val",
     res_name: str = "flow",  # "flow", "flow_est"
-    start_id: int = -1,
-    output_dir: str = "output",  # Directory to save point clouds
+    start_id: int = 0,
+    output_dir: str = "output",
+    save_arrows: bool = True,
 ):
     os.makedirs(output_dir, exist_ok=True)  # Create output directory if it doesn't exist
     dataset = HDF5Data(data_dir, vis_name=res_name, flow_view=True)
 
-    for data_id in range(start_id, len(dataset)):
+    for data_id in pair_indices(dataset.data_index, start_id):
         data = dataset[data_id]
         now_scene_id = data['scene_id']
         print(f"Processing id: {data_id}, scene_id: {now_scene_id}, timestamp: {data['timestamp']}")
 
-        pc0 = data['pc0']
-        gm0 = data['gm0']
-        pose0 = data['pose0']
-        pose1 = data['pose1']
-        ego_pose = np.linalg.inv(pose1) @ pose0
-
-        pose_flow = pc0[:, :3] @ ego_pose[:3, :3].T + ego_pose[:3, 3] - pc0[:, :3]
-
+        pc0 = data["pc0"][:, :3]
         pcd = o3d.geometry.PointCloud()
-        if res_name in ['dufo_label', 'label']:
-            labels = data[res_name]
-            pcd_i = o3d.geometry.PointCloud()
-            for label_i in np.unique(labels):
-                pcd_i.points = o3d.utility.Vector3dVector(pc0[labels == label_i][:, :3])
-                if label_i <= 0:
-                    pcd_i.paint_uniform_color([0.5, 0.5, 0.5])
-                else:
-                    pcd_i.paint_uniform_color(color_map[label_i % len(color_map)])
-                pcd += pcd_i
-        elif 'est_label0' in data and res_name in data:
-            label = data['est_label0'].astype(int)
-            pcd.points = o3d.utility.Vector3dVector(pc0[:, :3])
-            # 获取实际出现的标签
-            unique_labels = np.unique(label)
-            num_labels = len(unique_labels)
-
-            # 使用HSV空间生成颜色
-            label_colors = {}
-            for i, lbl in enumerate(unique_labels):
-                hue = i / num_labels  # 按标签数量均匀分布色相
-                saturation = 0.9  # 设置较高的饱和度
-                brightness = 0.8  # 设置较高的亮度
-                rgb = colorsys.hsv_to_rgb(hue, saturation, brightness)
-                label_colors[lbl] = rgb
-
-            # 设置标签0的颜色为白色
-            label_colors[0] = [0.5, 0.5, 0.5]
-            # label_colors[50] = [1, 1, 1]
-
-            # 为每个点分配颜色
-            colors = np.array([label_colors[lbl] for lbl in label])
-
-            # 设置点云颜色
-            pcd.colors = o3d.utility.Vector3dVector(colors)
-
-            # 设置点云颜色
-            pcd.colors = o3d.utility.Vector3dVector(colors)
-        # elif res_name in data:
-        #     # 获取当前帧点云和运动矢量
-        #     pcd.points = o3d.utility.Vector3dVector(pc0[:, :3])
-        #     flow = data[res_name] - pose_flow  # 进行 ego motion 补偿
-
-        #     # 创建两帧点云的副本
-        #     pcd_frame1 = pcd
-        #     pcd_frame2 = o3d.geometry.PointCloud()
-        #     pcd_frame2.points = o3d.utility.Vector3dVector(pc0[:, :3] + flow)
-
-        #     # 设置颜色
-        #     pcd_frame1.paint_uniform_color([1, 0, 0])  # 第一帧为红色
-        #     pcd_frame2.paint_uniform_color([0, 0, 1])  # 第二帧为蓝色
-
-        #     # 合并两帧点云
-        #     merged_pcd = pcd_frame1 + pcd_frame2
-
-        #     # 保存点云为PLY文件
-        #     output_path = os.path.join(output_dir, f"merged_pc_{data_id}.ply")
-        #     o3d.io.write_point_cloud(output_path, merged_pcd)
-        elif res_name in data:
-            pcd.points = o3d.utility.Vector3dVector(pc0[:, :3])
-            flow = data[res_name] - pose_flow  # ego motion compensation here.
-            flow_color = flow_to_rgb(flow) / 255.0
-            is_dynamic = np.linalg.norm(flow, axis=1) > 0.1
-
-            # 设置颜色
-            flow_color[~is_dynamic] = [1, 1, 1]  # 静态点颜色为白色
-            flow_color[gm0] = [0.7, 0.7, 0.7]  # 地面点颜色为灰色
-            pcd.colors = o3d.utility.Vector3dVector(flow_color)
-
-            # 保存点云（包括地面点和静态点）
-            save_point_cloud(pcd, os.path.join(output_dir, f"pc0_{data_id}.ply"))
-
-            # 创建箭头集合，动态点与静态点分别处理
-            arrows = []
-            arrow_scale = 0.05  # 调整箭头大小
-
-            # 动态点创建箭头
-            for i in range(pc0.shape[0]):
-                if not is_dynamic[i]:  # 跳过静态点
-                    continue
-                start_point = pc0[i, :3]
-                end_point = pc0[i, :3] + flow[i, :3]
-                arrow = o3d.geometry.TriangleMesh.create_arrow(
-                    cone_radius=arrow_scale * 0.5,
-                    cone_height=arrow_scale,
-                    cylinder_radius=arrow_scale * 0.25,
-                    cylinder_height=arrow_scale * 2.0
-                )
-                direction = (end_point - start_point) / np.linalg.norm(end_point - start_point)
-                rotation = o3d.geometry.get_rotation_matrix_from_xyz(direction)
-                arrow.rotate(rotation, center=(0, 0, 0))
-                arrow.translate(start_point)
-                arrow.paint_uniform_color(flow_color[i])  # 箭头颜色与点颜色一致
-                arrows.append(arrow)
-
-            # 静态点下采样并创建箭头
-            static_indices = np.where(~is_dynamic)[0]  # 获取静态点的索引
-            if len(static_indices) > 2048:  # 对静态点进行下采样
-                sampled_indices = np.random.choice(static_indices, 2048, replace=False)
-            else:
-                sampled_indices = static_indices
-
-            for i in sampled_indices:
-                start_point = pc0[i, :3]
-                end_point = pc0[i, :3] + flow[i, :3]
-                arrow = o3d.geometry.TriangleMesh.create_arrow(
-                    cone_radius=arrow_scale * 0.5,
-                    cone_height=arrow_scale,
-                    cylinder_radius=arrow_scale * 0.25,
-                    cylinder_height=arrow_scale * 2.0
-                )
-                direction = (end_point - start_point) / np.linalg.norm(end_point - start_point)
-                rotation = o3d.geometry.get_rotation_matrix_from_xyz(direction)
-                arrow.rotate(rotation, center=(0, 0, 0))
-                arrow.translate(start_point)
-                arrow.paint_uniform_color(flow_color[i])  # 箭头颜色与点颜色一致
-                arrows.append(arrow)
-
-            # 合并所有箭头为一个几何体
-            if arrows:
-                arrow_mesh = arrows[0]
-                for arrow in arrows[1:]:
-                    arrow_mesh += arrow
-
-                # 保存箭头为PLY文件
-                o3d.io.write_triangle_mesh(
-                    os.path.join(output_dir, f"pc0_flow_arrows_{data_id}.ply"), arrow_mesh
-                )
-        # Save point cloud
+        pcd.points = o3d.utility.Vector3dVector(pc0)
+        if res_name in ("dufo_label", "label"):
+            labels = data[res_name].astype(int)
+            colors = np.asarray(color_map)[labels % len(color_map)]
+            colors[labels <= 0] = [0.5, 0.5, 0.5]
+        elif res_name == "est_label0":
+            colors = instance_colors(data[res_name])
+        else:
+            ego_pose = np.linalg.inv(data["pose1"]) @ data["pose0"]
+            pose_flow = pc0 @ ego_pose[:3, :3].T + ego_pose[:3, 3] - pc0
+            flow = data[res_name] - pose_flow
+            colors = flow_to_rgb(flow) / 255.0
+            dynamic = np.linalg.norm(flow, axis=1) > 0.1
+            colors[~dynamic] = [1, 1, 1]
+            colors[data["gm0"]] = [0.7, 0.7, 0.7]
+            if save_arrows:
+                save_flow_arrows(pc0, flow, colors, dynamic,
+                                 os.path.join(output_dir, f"pc0_flow_arrows_{data_id}.ply"))
+        pcd.colors = o3d.utility.Vector3dVector(colors)
         save_point_cloud(pcd, os.path.join(output_dir, f"pc0_{data_id}.ply"))
-        # Save pure gray point cloud (without color segmentation)
-        gray_pcd = o3d.geometry.PointCloud()
-        gray_pcd.points = pcd.points  # Keep the same points
-        gray_pcd.paint_uniform_color([0.5, 0.5, 0.5])  # Paint all points gray
-        save_point_cloud(gray_pcd, os.path.join(output_dir, f"pc0_gray_{data_id}.ply"))
+        pcd.paint_uniform_color([0.5, 0.5, 0.5])
+        save_point_cloud(pcd, os.path.join(output_dir, f"pc0_gray_{data_id}.ply"))
+
+
 if __name__ == '__main__':
     start_time = time.time()
     # fire.Fire(check_flow)

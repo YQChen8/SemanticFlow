@@ -18,6 +18,7 @@ import h5py, os, pickle, argparse, sys
 from tqdm import tqdm
 BASE_DIR = os.path.abspath(os.path.join( os.path.dirname( __file__ ), '..' ))
 sys.path.append(BASE_DIR)
+from src.frame_index import scene_bounds
 
 def collate_fn_pad(batch):
 
@@ -96,30 +97,15 @@ class HDF5Dataset(Dataset):
                 print("Using index to leaderboard version 2!!")
                 eval_index_file = os.path.join(BASE_DIR, 'assets/docs/index_eval_v2.pkl')
             if not os.path.exists(eval_index_file):
-                raise Exception(f"No eval index file found! Please check {self.directory}")
+                raise FileNotFoundError(f"No evaluation index at {eval_index_file}.")
             self.eval_index = eval
-            with open(os.path.join(self.directory, eval_index_file), 'rb') as f:
+            with open(eval_index_file, 'rb') as f:
                 self.eval_data_index = pickle.load(f)
+            self.frame_lookup = {
+                (scene, str(ts)): i for i, (scene, ts) in enumerate(self.data_index)
+            }
                 
-        self.scene_id_bounds = {}  # 存储每个scene_id的最大最小timestamp和位置
-        for idx, (scene_id, timestamp) in enumerate(self.data_index):
-            if scene_id not in self.scene_id_bounds:
-                self.scene_id_bounds[scene_id] = {
-                    "min_timestamp": timestamp,
-                    "max_timestamp": timestamp,
-                    "min_index": idx,
-                    "max_index": idx
-                }
-            else:
-                bounds = self.scene_id_bounds[scene_id]
-                # 更新最小timestamp和位置
-                if timestamp < bounds["min_timestamp"]:
-                    bounds["min_timestamp"] = timestamp
-                    bounds["min_index"] = idx
-                # 更新最大timestamp和位置
-                if timestamp > bounds["max_timestamp"]:
-                    bounds["max_timestamp"] = timestamp
-                    bounds["max_index"] = idx
+        self.scene_id_bounds = scene_bounds(self.data_index)
 
     def __len__(self):
         if self.eval_index:
@@ -127,13 +113,21 @@ class HDF5Dataset(Dataset):
         return len(self.data_index)
     
     def __getitem__(self, index_):
+        if index_ < 0:
+            index_ += len(self)
+        if index_ < 0:
+            raise IndexError("Frame index out of range.")
         if self.eval_index:
             scene_id, timestamp = self.eval_data_index[index_]
             # find this one index in the total index
-            index_ = self.data_index.index([scene_id, timestamp])
+            index_ = self.frame_lookup[(scene_id, str(timestamp))]
+            if index_ == self.scene_id_bounds[scene_id]["max_index"]:
+                raise ValueError(f"Evaluation frame {scene_id}/{timestamp} has no successor.")
         else:
             scene_id, timestamp = self.data_index[index_]
-            # to make sure we have continuous frames
+            # Preserve the original training sampler's repeat of the last pair.
+            if self.scene_id_bounds[scene_id]["min_index"] == self.scene_id_bounds[scene_id]["max_index"]:
+                raise ValueError(f"Scene {scene_id} needs at least two frames.")
             if self.scene_id_bounds[scene_id]["max_index"] == index_:
                 index_ = index_ - 1
             # get the data again
@@ -207,7 +201,7 @@ class HDF5Dataset(Dataset):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="DataLoader test")
     parser.add_argument('--data_mode', '-m', type=str, default='val', metavar='N', help='Dataset mode.')
-    parser.add_argument('--data_dir', '-d', type=str, default='/home/kin/data/av2/preprocess/sensor', metavar='N', help='preprocess data path.')
+    parser.add_argument('--data_dir', '-d', type=str, default='data/av2/preprocess/sensor', metavar='N', help='preprocess data path.')
     options = parser.parse_args()
 
     # testing eval mode

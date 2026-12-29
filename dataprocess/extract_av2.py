@@ -102,7 +102,7 @@ def read_pose_pc_ground(data_dir: Path, log_id: str, timestamp: int, avm: Argove
 def compute_sceneflow(data_dir: Path, log_id: str, timestamps: Tuple[int, int]) -> Dict[str, Union[np.ndarray, SE3]]:
     """Compute sceneflow between the sweeps at the given timestamps.
         Args:
-          data_dir: Argoverse 2.0 directory, e.g. /home/kin/data/av2/sensor/train
+          data_dir: Argoverse 2.0 directory, e.g. data/av2/sensor/train
           log_id: unique id.
           timestamps: the timestamps of the lidar sweeps to compute flow between
         Returns:
@@ -197,10 +197,9 @@ def process_log(data_dir: Path, log_id: str, output_dir: Path, n: Optional[int] 
             group.create_dataset('ego_motion', data=ego_motion.astype(np.float32))
 
     log_map_dirpath = data_dir / log_id / "map"
-    if(len(os.listdir(log_map_dirpath))<3):
+    if not log_map_dirpath.is_dir() or len(os.listdir(log_map_dirpath)) < 3:
         print(f'{log_map_dirpath} needed by 3 to find the ground layer, check if you are using the correct *sensor* dataset')
-        print("If you are using *lidar* dataset, Please run the following command to generate the map files:")
-        print(f"python run_steps/0_additional_lidar_map.py --argo_dir {data_dir}")
+        print("See dataprocess/README.md for the required AV2 Sensor files.")
         return
     avm = ArgoverseStaticMap.from_map_dir(log_map_dirpath, build_raster=True)
 
@@ -219,11 +218,11 @@ def process_log(data_dir: Path, log_id: str, output_dir: Path, n: Optional[int] 
 
     with h5py.File(output_dir/f'{log_id}.h5', 'a') as f:
         for cnt, ts0 in enumerate(timestamps):
-            group = f.create_group(str(ts0))
             pc0, pose0, is_ground_0 = read_pose_pc_ground(data_dir, log_id, ts0, avm)
             if pc0.shape[0] < 256:
                 print(f'{log_id}/{ts0} has less than 256 points, skip this scenarios. Please check the data if needed.')
                 break
+            group = f.create_group(str(ts0))
             if cnt == len(timestamps) - 1 or not gt_flow_flag:
                 create_group_data(group, pc0, is_ground_0.astype(np.bool_), pose0.transform_matrix.astype(np.float32))
             else:
@@ -248,12 +247,13 @@ def process_logs(data_dir: Path, output_dir: Path, nproc: int):
          output_dir: Output directory.
     """
     
-    if not data_dir.exists():
-        print(f'{data_dir} not found')
-        return
+    if not data_dir.is_dir():
+        raise FileNotFoundError(f"AV2 split not found at {data_dir}. Set --argo_dir.")
     
     # NOTE(Qingwen): if you don't want to all data_dir, then change here: logs = logs[:10] only 10 scene.
-    logs = os.listdir(data_dir)
+    logs = [path.name for path in data_dir.iterdir() if path.is_dir() and not path.name.startswith(".")]
+    if not logs:
+        raise FileNotFoundError(f"No scene directories found in {data_dir}.")
     args = sorted([(data_dir, log, output_dir) for log in logs])
     print(f'Using {nproc} processes to process data: {data_dir} to .h5 format. (#scenes: {len(args)})')
     # for debug
@@ -268,15 +268,19 @@ def process_logs(data_dir: Path, output_dir: Path, nproc: int):
             res = list(tqdm(p.imap_unordered(proc, args), total=len(logs), ncols=120))
 
 def main(
-    argo_dir: str = "/home3/hqlab/chenyq/nas/av2",
-    output_dir: str ="/dataset/public_dataset_nas2/av2/preprocess_v2",
+    argo_dir: str = "data/av2",
+    output_dir: Optional[str] = None,
     av2_type: str = "sensor",
     data_mode: str = "val",
-    mask_dir: str = "/home3/hqlab/chenyq/nas/av2/3d_scene_flow",
+    mask_dir: Optional[str] = None,
     nproc: int = (multiprocessing.cpu_count() - 1),
     only_index: bool = False,
 ):
-    data_root_ = Path(argo_dir) / av2_type/ data_mode
+    data_root_ = Path(argo_dir) / av2_type / data_mode
+    if output_dir is None:
+        output_dir = Path(argo_dir) / "preprocess"
+    if mask_dir is None:
+        mask_dir = Path(argo_dir) / "3d_scene_flow"
     output_dir_ = Path(output_dir) / av2_type / data_mode
     if only_index:
         create_reading_index(output_dir_)

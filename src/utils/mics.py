@@ -7,6 +7,7 @@ import torch.nn.init as init
 import torch
 
 import pickle, h5py, os
+from src.frame_index import scene_bounds
 
 # ref: https://github.com/Lightning-AI/lightning/issues/924#issuecomment-1670917204
 def weights_update(model, checkpoint):
@@ -237,7 +238,7 @@ class HDF5Data:
     def __init__(self, directory, flow_view=False, vis_name="flow"):
         '''
         directory: the directory of the dataset
-        t_x: how many past frames we want to extract
+        flow_view: load a second scan for pairwise visualization
         '''
         self.flow_view = flow_view
         self.vis_name = vis_name
@@ -245,35 +246,19 @@ class HDF5Data:
         with open(os.path.join(self.directory, 'index_total.pkl'), 'rb') as f:
             self.data_index = pickle.load(f)
 
-        self.scene_id_bounds = {}  # 存储每个scene_id的最大最小timestamp和位置
-        for idx, (scene_id, timestamp) in enumerate(self.data_index):
-            if scene_id not in self.scene_id_bounds:
-                self.scene_id_bounds[scene_id] = {
-                    "min_timestamp": timestamp,
-                    "max_timestamp": timestamp,
-                    "min_index": idx,
-                    "max_index": idx
-                }
-            else:
-                bounds = self.scene_id_bounds[scene_id]
-                # 更新最小timestamp和位置
-                if timestamp < bounds["min_timestamp"]:
-                    bounds["min_timestamp"] = timestamp
-                    bounds["min_index"] = idx
-                # 更新最大timestamp和位置
-                if timestamp > bounds["max_timestamp"]:
-                    bounds["max_timestamp"] = timestamp
-                    bounds["max_index"] = idx
+        self.scene_id_bounds = scene_bounds(self.data_index)
 
     def __len__(self):
         return len(self.data_index)
     
     def __getitem__(self, index):
+        if index < 0:
+            index += len(self)
+        if index < 0:
+            raise IndexError('Frame index out of range.')
         scene_id, timestamp = self.data_index[index]
-        # to make sure we have continuous frames for flow view
         if self.flow_view and self.scene_id_bounds[scene_id]["max_index"] == index:
-            index = index - 1
-            scene_id, timestamp = self.data_index[index]
+            raise IndexError(f"Frame {scene_id}/{timestamp} has no successor.")
 
         key = str(timestamp)
         data_dict = {
@@ -294,8 +279,8 @@ class HDF5Data:
                 data_dict['pose1'] = f[next_timestamp]['pose'][:]
                 data_dict['pc1'] = f[next_timestamp]['lidar'][:]
                 data_dict['gm1'] = f[next_timestamp]['ground_mask'][:]
-            elif self.flow_view:
-                print(f"[Warning]: No {self.vis_name} in {scene_id} at {timestamp}, check the data.")
+                if self.vis_name not in data_dict:
+                    raise KeyError(f"No {self.vis_name} field at {scene_id}/{timestamp}.")
         return data_dict
     
 from av2.geometry.se3 import SE3

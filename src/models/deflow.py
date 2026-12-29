@@ -34,6 +34,8 @@ class DeFlow(nn.Module):
             self.head = MaskConvGRUDecoder(num_iters = num_iters)
         elif decoder_option == "linear":
             self.head = LinearDecoder()
+        else:
+            raise ValueError("decoder_option must be gru or linear.")
 
         self.timer = dztimer.Timing()
         self.timer.start("Total")
@@ -89,9 +91,10 @@ class DeFlow(nn.Module):
         self.timer[2].stop()
 
         self.timer[3].start("Decoder")
-        flows, masks0 = self.head(
+        decoded = self.head(
             torch.cat((pc0_before_pseudoimages, pc1_before_pseudoimages),
                     dim=1), grid_flow_pseudoimage, pc0_voxel_infos_lst)
+        flows, masks0 = (decoded, None) if isinstance(self.head, LinearDecoder) else decoded
         self.timer[3].stop()
 
         pc0_points_lst = [e["points"] for e in pc0_voxel_infos_lst]
@@ -102,7 +105,6 @@ class DeFlow(nn.Module):
         model_res = {
             "flow": flows,
             'pose_flow': pose_flows,
-            "masks0": masks0,
 
             "pc0_valid_point_idxes": pc0_valid_point_idxes,
             "pc0_points_lst": pc0_points_lst,
@@ -110,4 +112,6 @@ class DeFlow(nn.Module):
             "pc1_valid_point_idxes": pc1_valid_point_idxes,
             "pc1_points_lst": pc1_points_lst,
         }
+        if masks0 is not None:
+            model_res["masks0"] = masks0
         return model_res

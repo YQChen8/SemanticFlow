@@ -25,7 +25,7 @@ MIN_AXIS_RANGE = 2 # HARD CODED: remove ego vehicle points
 MAX_AXIS_RANGE = 50 # HARD CODED: remove far away points
 
 def run_cluster(
-    data_dir: str ="/home/kin/data/av2/preprocess/sensor/train",
+    data_dir: str = "data/av2/preprocess/sensor/train",
     scene_range: list = [0, 1],
     interval: int = 1, # useless here, just for the same interface args
     overwrite: bool = False,
@@ -40,9 +40,9 @@ def run_cluster(
             continue
         bounds = dataset.scene_id_bounds[scene_id]
         flag_exist_label = True
-        with h5py.File(os.path.join(data_path, f'{scene_id}.h5'), 'r+') as f:
+        with h5py.File(os.path.join(data_path, f'{scene_id}.h5'), 'r') as f:
             for ii in range(bounds["min_index"], bounds["max_index"]+1):
-                key = str(dataset[ii]['timestamp'])
+                key = str(dataset.data_index[ii][1])
                 if 'label' not in f[key]:
                     flag_exist_label = False
                     break
@@ -59,9 +59,11 @@ def run_cluster(
                 continue
 
             cluster_label = np.zeros(pc0.shape[0], dtype= np.int16)
-            hdb.fit(pc0[data["dufo_label"]==1])
-            # NOTE(Qingwen): since -1 will be assigned if no cluster. We set it to 0.
-            cluster_label[data["dufo_label"]==1] = hdb.labels_ + 1 
+            dynamic = data["dufo_label"] == 1
+            if np.count_nonzero(dynamic) >= hdb.min_cluster_size:
+                hdb.fit(pc0[dynamic])
+                # HDBSCAN marks noise as -1. Reserve zero for background and noise.
+                cluster_label[dynamic] = hdb.labels_ + 1
 
             # save labels
             timestamp = data['timestamp']
@@ -75,7 +77,7 @@ def run_cluster(
     print(f"Data inside {str(data_path)} finished. Check the result with vis() function if you want to visualize them.")
 
 def run_dufo(
-    data_dir: str ="/home/kin/data/av2/preprocess/sensor/train",
+    data_dir: str = "data/av2/preprocess/sensor/train",
     scene_range: list = [0, 1],
     interval: int = 1, # interval frames to run dufomap
     overwrite: bool = False,
@@ -90,9 +92,9 @@ def run_dufo(
             continue
         bounds = dataset.scene_id_bounds[scene_id]
         flag_has_dufo_label = True
-        with h5py.File(os.path.join(data_path, f'{scene_id}.h5'), 'r+') as f:
+        with h5py.File(os.path.join(data_path, f'{scene_id}.h5'), 'r') as f:
             for ii in range(bounds["min_index"], bounds["max_index"]+1):
-                key = str(dataset[ii]['timestamp'])
+                key = str(dataset.data_index[ii][1])
                 if "dufo_label" not in f[key]:
                     flag_has_dufo_label = False
                     break

@@ -385,9 +385,10 @@ def process_logs(data_dir: Path, map_dir: Path, output_dir: Path, nproc: int):
          output_dir: Output directory.
     """
     
-    if not (data_dir).exists():
-        print(f'{data_dir} not found')
-        return
+    if not data_dir.is_dir():
+        raise FileNotFoundError(f"Waymo split not found at {data_dir}. Set --flow_data_dir.")
+    if not map_dir.is_dir():
+        raise FileNotFoundError(f"Waymo maps not found at {map_dir}. Set --map_dir.")
     
     logs = sorted(os.listdir(data_dir))
     args = sorted([(data_dir, log, map_dir/log, output_dir) for log in logs])
@@ -406,10 +407,10 @@ def process_logs(data_dir: Path, map_dir: Path, output_dir: Path, nproc: int):
             res = list(tqdm(p.imap_unordered(proc, args), total=len(args), ncols=100))
 
 def main(
-    flow_data_dir: str = "/home/kin/data/waymo/flowlabel",
+    flow_data_dir: str = "data/waymo/flowlabel",
     mode: str = "test",
-    map_dir: str = "/home/kin/data/waymo/flowlabel/maps",
-    output_dir: str ="/home/kin/data/waymo/flowlabel/preprocess",
+    map_dir: str = "data/waymo/flowlabel/map",
+    output_dir: str = "data/waymo/preprocess",
     nproc: int = (multiprocessing.cpu_count() - 1),
     create_index_only: bool = False,
 ):

@@ -11,49 +11,43 @@
 #              then use `tools/visualization.py` to visualize the flow.
 """
 
-import torch
-from torch.utils.data import DataLoader
+from pathlib import Path
+
+import hydra
 import lightning.pytorch as pl
-from lightning.pytorch.loggers import WandbLogger
-from omegaconf import DictConfig, OmegaConf
-import hydra, wandb, os, sys
-from hydra.core.hydra_config import HydraConfig
+from omegaconf import DictConfig
+import torch
+from torch.utils.data import DataLoader, Subset
+
 from src.dataset import HDF5Dataset
+from src.frame_index import pair_indices
+from src.predictions import validate_flow_name
 from src.trainer import ModelWrapper
-from src.utils import bc
+
 
 @hydra.main(version_base=None, config_path="conf", config_name="save")
 def main(cfg):
     pl.seed_everything(cfg.seed, workers=True)
-    output_dir = HydraConfig.get().runtime.output_dir
-    print(cfg.checkpoint)
-    print(1111)
-    if not os.path.exists(cfg.checkpoint):
-        print(f"Checkpoint {cfg.checkpoint} does not exist. Need checkpoints for evaluation.")
-        sys.exit(1)
+    if not Path(cfg.checkpoint).is_file():
+        raise FileNotFoundError(f"Checkpoint {cfg.checkpoint} does not exist.")
 
     if cfg.res_name is None:
-        cfg.res_name = cfg.checkpoint.split("/")[-1].split(".")[0]
-        print(f"{bc.BOLD}NOTE{bc.ENDC}: res_name is not specified, use {bc.OKBLUE}{cfg.res_name}{bc.ENDC} as default.")
+        cfg.res_name = Path(cfg.checkpoint).stem
+    validate_flow_name(cfg.res_name)
+    print(f"Writing {cfg.res_name} to the working copy at {cfg.dataset_path}.")
 
-    checkpoint_params = DictConfig(torch.load(cfg.checkpoint)["hyper_parameters"])
+    checkpoint_params = DictConfig(torch.load(cfg.checkpoint, map_location="cpu")["hyper_parameters"])
     cfg.output = checkpoint_params.cfg.output
     cfg.model.update(checkpoint_params.cfg.model)
-    mymodel = ModelWrapper.load_from_checkpoint(cfg.checkpoint, cfg=cfg, eval=True)
+    model = ModelWrapper.load_from_checkpoint(cfg.checkpoint, cfg=cfg, eval=True)
 
-    wandb_logger = WandbLogger(save_dir=output_dir,
-                               entity="kth-rpl",
-                               project=f"deflow-eval", 
-                               name=f"{cfg.output}",
-                               offline=True)
-    
-    trainer = pl.Trainer(logger=wandb_logger, devices=1)
-    # NOTE(Qingwen): search & check in pl_model.py : def test_step(self, batch, res_dict)
-    trainer.test(model = mymodel, \
-                 dataloaders = DataLoader(\
-                     HDF5Dataset(cfg.dataset_path, n_frames=checkpoint_params.cfg.num_frames if 'num_frames' in checkpoint_params.cfg else 2), \
-                    batch_size=1, shuffle=False))
-    wandb.finish()
+    dataset = HDF5Dataset(cfg.dataset_path, n_frames=checkpoint_params.cfg.get("num_frames", 2))
+    pairs = Subset(dataset, pair_indices(dataset.data_index))
+    if not pairs:
+        raise ValueError("No consecutive scans found in the supplied split.")
+    trainer = pl.Trainer(logger=False, devices=1)
+    trainer.test(model=model, dataloaders=DataLoader(pairs, batch_size=1, shuffle=False))
+
 
 if __name__ == "__main__":
     main()

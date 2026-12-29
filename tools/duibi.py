@@ -1,7 +1,7 @@
 import open3d as o3d
 import os
 import cv2
-import numpy as np
+import argparse
 
 
 # 创建输出目录
@@ -36,8 +36,9 @@ def render_frame_with_viewpoint_headless(pcd_path, camera_params, output_image_p
 
 
 # 创建视频
-def create_video_from_images(image_dir, output_video_path, fps=2):
-    images = sorted([img for img in os.listdir(image_dir) if img.endswith(".png")])
+def create_video_from_images(image_dir, output_video_path, fps=2, images=None):
+    if images is None:
+        images = sorted(img for img in os.listdir(image_dir) if img.endswith(".png"))
     if len(images) == 0:
         print("No images found for video creation.")
         return
@@ -50,6 +51,8 @@ def create_video_from_images(image_dir, output_video_path, fps=2):
     # 创建视频对象
     fourcc = cv2.VideoWriter_fourcc(*"mp4v")
     video_writer = cv2.VideoWriter(output_video_path, fourcc, fps, (width, height))
+    if not video_writer.isOpened():
+        raise OSError(f"Could not write video to {output_video_path}.")
 
     # 添加帧到视频
     for image in images:
@@ -79,40 +82,30 @@ def create_default_viewpoint(pcd_path, output_viewpoint_path):
     print(f"Default viewpoint saved to {output_viewpoint_path}")
 
 
-# 主程序
+def main():
+    parser = argparse.ArgumentParser(description="Render PLY files with a shared camera, in argument order.")
+    parser.add_argument("clouds", nargs="+", help="PLY files to render")
+    parser.add_argument("--viewpoint", default="viewpoint.json")
+    parser.add_argument("--output-dir", default="rendered_frames")
+    parser.add_argument("--video", default="comparison_video.mp4")
+    parser.add_argument("--fps", type=float, default=2)
+    args = parser.parse_args()
+    if args.fps <= 0:
+        parser.error("--fps must be positive")
+    if not os.path.exists(args.viewpoint):
+        create_default_viewpoint(args.clouds[0], args.viewpoint)
+    camera = o3d.io.read_pinhole_camera_parameters(args.viewpoint)
+    if camera is None:
+        raise ValueError(f"Failed to load viewpoint parameters from {args.viewpoint}.")
+
+    create_output_dir(args.output_dir)
+    frames = []
+    for i, path in enumerate(args.clouds):
+        filename = f"frame_{i:04d}.png"
+        render_frame_with_viewpoint_headless(path, camera, os.path.join(args.output_dir, filename))
+        frames.append(filename)
+    create_video_from_images(args.output_dir, args.video, args.fps, frames)
+
+
 if __name__ == "__main__":
-    # 1. 创建默认视角（如果 viewpoint.json 不存在，则生成默认视角）
-    reference_pcd = "/home3/hqlab/chenyq/project/SeFlow/output_11label/pc0_105.ply"  # 使用的点云文件路径
-    viewpoint_file = "viewpoint.json"
-    if not os.path.exists(viewpoint_file):
-        print("Creating default viewpoint...")
-        create_default_viewpoint(reference_pcd, viewpoint_file)
-
-    # 加载视角参数
-    camera_params = o3d.io.read_pinhole_camera_parameters(viewpoint_file)
-    if camera_params is None:
-        raise ValueError(f"Failed to load viewpoint parameters from {viewpoint_file}")
-
-    # 2. 点云文件路径列表（六个算法的分割结果）
-    point_cloud_paths = [
-        "/home3/hqlab/chenyq/project/SeFlow/output_11label/pc0_105.ply",
-        "/home3/hqlab/chenyq/project/SeFlow/output_11label/pc0_105.ply",
-        "/home3/hqlab/chenyq/project/SeFlow/output_11label/pc0_105.ply",
-        "/home3/hqlab/chenyq/project/SeFlow/output_11label/pc0_105.ply",
-        "/home3/hqlab/chenyq/project/SeFlow/output_11label/pc0_105.ply",
-        "/home3/hqlab/chenyq/project/SeFlow/output_11label/pc0_105.ply",
-    ]
-
-    # 输出图像和视频路径
-    output_dir = "rendered_frames"
-    video_output_path = "comparison_video.mp4"
-    create_output_dir(output_dir)
-
-    # 3. 渲染每个点云为帧
-    for i, pcd_path in enumerate(point_cloud_paths):
-        output_image_path = os.path.join(output_dir, f"frame_{i:02d}.png")
-        render_frame_with_viewpoint_headless(pcd_path, camera_params, output_image_path)
-        print(f"Rendered frame for {pcd_path} saved to {output_image_path}")
-
-    # 4. 创建对比视频
-    create_video_from_images(output_dir, video_output_path, fps=2)
+    main()

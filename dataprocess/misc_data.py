@@ -9,13 +9,16 @@ def create_reading_index(data_dir: Path):
     for file_name in tqdm(os.listdir(data_dir), ncols=100):
         if not file_name.endswith(".h5"):
             continue
-        scene_id = file_name.split(".")[0]
+        scene_id = Path(file_name).stem
         timestamps = []
         with h5py.File(data_dir/file_name, 'r') as f:
             timestamps.extend(f.keys())
         timestamps.sort(key=lambda x: int(x)) # make sure the timestamps are in order
         for timestamp in timestamps:
             data_index.append([scene_id, timestamp])
+
+    if not data_index:
+        raise ValueError(f"No frames found in {data_dir}. Check the source data and split.")
 
     with open(data_dir/'index_total.pkl', 'wb') as f:
         pickle.dump(data_index, f)
@@ -88,4 +91,3 @@ class SE2:
             translation=chained_transform_matrix[:2, 2],
         )
         return chained_se2
-    

@@ -18,14 +18,17 @@ import open3d as o3d
 import os, sys
 BASE_DIR = os.path.abspath(os.path.join( os.path.dirname( __file__ ), '..' ))
 sys.path.append(BASE_DIR)
+from src.frame_index import pair_indices
 from src.utils.mics import HDF5Data, flow_to_rgb
 from src.utils.o3d_view import MyVisualizer, color_map
 
 
 VIEW_FILE = f"{BASE_DIR}/assets/view/av2.json"
+if not os.path.isfile(VIEW_FILE):
+    VIEW_FILE = None
 
 def check_flow(
-    data_dir: str ="/home/kin/data/av2/preprocess/sensor/mini",
+    data_dir: str = "data/av2/preprocess/sensor/val",
     res_name: str = "flow", # "flow", "flow_est"
     start_id: int = 0,
     point_size: float = 3.0,
@@ -37,7 +40,7 @@ def check_flow(
     opt.background_color = np.asarray([80/255, 90/255, 110/255])
     opt.point_size = point_size
 
-    for data_id in (pbar := tqdm(range(start_id, len(dataset)))):
+    for data_id in (pbar := tqdm(pair_indices(dataset.data_index, start_id))):
         data = dataset[data_id]
         now_scene_id = data['scene_id']
         pbar.set_description(f"id: {data_id}, scene_id: {now_scene_id}, timestamp: {data['timestamp']}")
@@ -60,9 +63,9 @@ def check_flow(
         o3d_vis.update([pcd, pcd1, pcd2, o3d.geometry.TriangleMesh.create_coordinate_frame(size=2)])
 
 def vis(
-    data_dir: str ="/home/kin/data/av2/preprocess/sensor/mini",
+    data_dir: str = "data/av2/preprocess/sensor/val",
     res_name: str = "flow", # "flow", "flow_est"
-    start_id: int = -1,
+    start_id: int = 0,
     point_size: float = 2.0,
 ):
     dataset = HDF5Data(data_dir, vis_name=res_name, flow_view=True)
@@ -74,7 +77,7 @@ def vis(
     # opt.background_color = np.asarray([1, 1, 1])
     opt.point_size = point_size
 
-    for data_id in (pbar := tqdm(range(start_id, len(dataset)))):
+    for data_id in (pbar := tqdm(pair_indices(dataset.data_index, start_id))):
         data = dataset[data_id]
         now_scene_id = data['scene_id']
         pbar.set_description(f"id: {data_id}, scene_id: {now_scene_id}, timestamp: {data['timestamp']}")
@@ -88,8 +91,8 @@ def vis(
         pose_flow = pc0[:, :3] @ ego_pose[:3, :3].T + ego_pose[:3, 3] - pc0[:, :3]
         
         pcd = o3d.geometry.PointCloud()
-        if res_name in ['dufo_label', 'label']:
-            labels = data[res_name]
+        if res_name in ['dufo_label', 'label', 'est_label0']:
+            labels = data[res_name].astype(int)
             pcd_i = o3d.geometry.PointCloud()
             for label_i in np.unique(labels):
                 pcd_i.points = o3d.utility.Vector3dVector(pc0[labels == label_i][:, :3])

@@ -1,8 +1,23 @@
 # SemanticFlow
 
-**IROS 2026** &nbsp; · &nbsp; [Paper](https://arxiv.org/abs/2503.14837) &nbsp; · &nbsp; [Data preparation](dataprocess/README.md) &nbsp; · &nbsp; [Model](src/models/deflow.py) &nbsp; · &nbsp; [Training configuration](conf/config.yaml)
+**A Self-Supervised Framework for Joint Scene Flow Prediction and Instance Segmentation in Dynamic Environments**
 
-Given two LiDAR scans, SemanticFlow estimates where each point moves and which points belong to the same object. It learns scene flow and instance segmentation together from unlabeled scans.
+[IEEE/RSJ IROS 2026 · pp. 10384–10391](https://doi.org/10.1109/IROS61738.2026.11776641) · [Free PDF](https://arxiv.org/pdf/2503.14837) · [DBLP](https://dblp.org/rec/conf/iros/ChenZH26) · [Data preparation](dataprocess/README.md) · [Training](#train)
+
+Which points in two LiDAR scans belong to the same moving car? SemanticFlow learns a joint answer from unlabeled scans. A coarse split between foreground and background gives the model a starting point. As it refines point motion, it also updates the instance masks.
+
+[![A pair of scans goes through coarse segmentation, shared feature extraction and a two-head decoder](assets/docs/semanticflow.png)](https://arxiv.org/html/2503.14837v1)
+
+*Figure 2 of the [preprint](https://arxiv.org/html/2503.14837v1). The two prediction heads share a recurrent decoder. Object masks constrain the motion of points on the same object, and motion helps refine the masks.*
+
+## From the paper to this implementation
+
+| Stage | Entry point |
+| --- | --- |
+| Extract dynamic candidates and cluster points | [Preprocessing](process.py) |
+| Encode consecutive scans and refine flow and instance masks | [Model](src/models/deflow.py) · [Decoder](src/models/basic/decoder.py) |
+| Couple the two tasks during training | [Loss functions](src/lossfuncs.py) · [Configuration](conf/config.yaml) |
+| Return estimates to the original point order | [Prediction writer](src/predictions.py) |
 
 ## Set up the environment
 
@@ -13,12 +28,13 @@ git clone --recursive https://github.com/YQChen8/SemanticFlow.git
 cd SemanticFlow
 mamba env create -f environment.yaml
 mamba activate seflow
-python -m pip install matplotlib
 nvcc --version
 (cd assets/cuda/mmcv && python setup.py install)
 (cd assets/cuda/chamfer3D && python setup.py install)
 (cd pointnet2 && python setup.py install)
 ```
+
+After building the extensions, run `python -m unittest discover -s tests -v`. These CPU checks use synthetic data and random model weights. See the [setup notes](assets/README.md) for Docker and Slurm examples.
 
 ## Prepare the scans
 
@@ -38,7 +54,7 @@ python process.py --data_dir "$SENSOR/train" --scene_range '[-1,-1]'
 
 ## Train
 
-The example uses the DeFlow backbone with two refinement iterations. It keeps W&B logs offline. [train.py](train.py) prints the checkpoint directory at startup.
+The example uses the DeFlow backbone with two refinement iterations. W&B defaults to offline logging. Set `wandb_mode=disabled` for local CSV logs or `wandb_mode=online` to use your own W&B account. [train.py](train.py) prints the checkpoint directory at startup.
 
 ```bash
 python train.py model=deflow model.target.num_iters=2 \
@@ -57,10 +73,12 @@ CHECKPOINT=/absolute/path/to/model.ckpt
 python eval.py checkpoint="$CHECKPOINT" dataset_path="$SENSOR" av2_mode=val
 ```
 
+For AV2 leaderboard v2 test exports, set `supervised_flag=false` for a self-supervised checkpoint. Check this setting against the training labels used before submitting any archive.
+
 ## Export predictions
 
 > [!WARNING]
-> [save.py](save.py) opens the HDF5 files in **read/write mode**. The [prediction writer](src/trainer.py) writes a flow field and `est_label0` into each frame. Use a fresh copy for each run, with enough free space for the split and the exported point clouds. Keep the original `flow` field for ground truth.
+> [save.py](save.py) opens the HDF5 files in **read/write mode**. The [prediction writer](src/predictions.py) saves motion and `est_label0` for each scan with a successor in the same scene. Use a fresh copy for each run, with enough free space for the split and the exported point clouds. The writer protects ground-truth `flow` and stops if a prediction field already exists. Set `overwrite=true` only to replace predictions in a working copy.
 
 Here `dataset_path` points directly to the **copied split**. The example stores motion as `flow_est` and exports instance colors to PLY with [visualization_save.py](tools/visualization_save.py).
 
@@ -71,6 +89,8 @@ WORK=$(mktemp -d "$PWD/predictions.XXXXXXXX") &&
   python tools/visualization_save.py --data_dir "$WORK/val" \
     --res_name est_label0 --start_id 0 --output_dir "$WORK/ply"
 ```
+
+See the [tools guide](tools/README.md) for interactive visualization, SUSCape export and checkpoint conversion.
 
 ## Acknowledgements
 

@@ -18,21 +18,13 @@ CUDA with Torch C++ Programming, [torch official ref link](https://pytorch.org/t
 
 
 ## Install
+
+在仓库根目录激活 [SemanticFlow 环境](../../../README.md#set-up-the-environment)，然后编译并检查导入。
+
 ```bash
-# change it if you use different cuda version
-export PATH=/usr/local/cuda-11.3/bin:$PATH
-export LD_LIBRARY_PATH=/usr/local/cuda-11.3/lib64:$LD_LIBRARY_PATH
-
-cd assets/cuda/chamfer3Dlib
-python ./setup.py install
-
-# then you will see
-Installed /home/kin/mambaforge/envs/seflow/lib/python3.8/site-packages/chamfer3D-1.0.0-py3.8-linux-x86_64.egg
-Processing dependencies for chamfer3D==1.0.0
-Finished processing dependencies for chamfer3D==1.0.0
-
-# then run with lib_voxelize.py to see if it works
-python ../chamfer_cuda.py
+nvcc --version
+(cd assets/cuda/chamfer3D && python setup.py install)
+python -c "import torch, chamfer3D; from assets.cuda.chamfer3D import nnChamferDis"
 ```
 
 ## ChamferDis Speed
@@ -150,6 +142,6 @@ for (int i = 0; i < pc1_n; i += THREADS_PER_BLOCK) {
 In cluster when build cuda things, you may occur problem:
 - `gcc: error trying to exec 'cc1plus': execvp: No such file or directory`, 
   	Main reason is gcc and g++ version problem in cluster, you can try to install inside `conda` to solve that, with: `mamba install -c conda-forge gxx==9.5.0`. And the reason why I set 9.5.0 is because of the version for cuda 11.3 need inside specific version.
-	```bash
+	```text
 	RuntimeError: The current installed version of g++ (13.2.0) is greater than the maximum required version by CUDA 11.3. Please make sure to use an adequate version of g++ (>=5.0.0, <11.0).
 	```

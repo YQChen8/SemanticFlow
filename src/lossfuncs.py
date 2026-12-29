@@ -10,12 +10,11 @@
 # Description: Define the loss function for training.
 """
 import torch
+from torch import nn
 from assets.cuda.chamfer3D import nnChamferDis
 MyCUDAChamferDis = nnChamferDis()
-from src.utils.av2_eval import CATEGORY_TO_INDEX, BUCKETED_METACATAGORIES
 import torch.nn.functional as F
-from pointnet2.pointnet2 import *
-from torch.cuda.amp import autocast
+from pointnet2.pointnet2 import ball_query, grouping_operation, knn
 
 # NOTE(Qingwen 24/07/06): squared, so it's sqrt(4) = 2m, in 10Hz the vel = 20m/s ~ 72km/h
 # If your scenario is different, may need adjust this TRUNCATED to 80-120km/h vel.
@@ -84,58 +83,7 @@ class FocalLoss(nn.Module):
             return F_loss.sum()
         else:
             return F_loss
-# class ForegroundConsistencyLoss(nn.Module):
-#     def __init__(self, distance_threshold=0.2):
-#         """
-#         distance_threshold: 每个类别内前景点之间最大允许的距离，超过该距离的点不考虑一致性损失
-#         lambda_consistency: 一致性损失的权重
-#         """
-#         super(ForegroundConsistencyLoss, self).__init__()
-#         self.distance_threshold = distance_threshold
 
-#     def forward(self, point_cloud, pc0_mask):
-#         """
-#         point_cloud: 点云数据，形状为 [N, 3]，N 为点的数量，3 为点的三维坐标
-#         pc0_mask: 网络输出的多分类logits，形状为 [N, C]，N 为点的数量，C 为类别数
-#         """
-#         # 将 logits 转换为概率，使用 softmax
-#         probs = torch.softmax(pc0_mask, dim=1)
-
-#         # 选择所有类别不为 0 的点作为前景点
-#         fg_mask = torch.max(probs, dim=1).values > 0.5  # 如果最大类别的概率大于0.5，就认为是前景点
-#         foreground_points = point_cloud[fg_mask]
-#         foreground_probs = probs[fg_mask]  # 对应的前景点的类别概率
-
-#         if foreground_points.shape[0] == 0:
-#             return torch.tensor(0.0).to(point_cloud.device)
-
-#         # 计算每个点的类别
-#         fg_labels = torch.argmax(foreground_probs, dim=1)
-
-#         # 存储每个类别的点
-#         consistency_loss = 0.0
-#         unique_labels = torch.unique(fg_labels)
-
-#         # 遍历每个类别，计算该类别内前景点之间的一致性损失
-#         for label in unique_labels:
-#             # 获取该类别的前景点
-#             label_mask = fg_labels == label
-#             label_points = foreground_points[label_mask]
-
-#             if label_points.shape[0] <= 1:
-#                 continue  # 如果该类别内的前景点数小于等于1，跳过
-
-#             # 计算前景点之间的距离矩阵
-#             distances = torch.cdist(label_points, label_points, p=2)  # 计算欧氏距离
-
-#             # 计算前景点一致性损失：前景点之间的平均距离
-#             consistency_loss += torch.sum(distances) / (label_points.shape[0] ** 2)  # 平均距离
-
-#             # 距离超过 threshold 的点不考虑一致性损失
-#             consistency_loss += torch.sum(distances < self.distance_threshold) * consistency_loss
-
-#         # 返回加权后的一致性损失
-#         return consistency_loss
 
 class ForegroundConsistencyLoss(nn.Module):    
     def __init__(self, max_points=1024, background_class=0, distance_threshold=6.0, min_loss=1.0):
@@ -422,13 +370,13 @@ def seflowLoss(res_dict, timer=None):
 
 
 
-    # rigid loss 12445016
+    # Rigidity loss
     pc0 = pc0.unsqueeze(0)
     est_flow = est_flow.unsqueeze(0)
     pc0_mask = pc0_mask.unsqueeze(0)
     rigid_loss = rigidLoss(pc0, pc0_mask, est_flow)
     
-    # smooth loss 12445016
+    # Smoothness loss
     # 确保 N 大于或等于 16384
     target_num_points = 16384
     N = pc0.size(1)
@@ -444,11 +392,6 @@ def seflowLoss(res_dict, timer=None):
         pc0_mask_downsampled = pc0_mask
     
     smooth_loss = SmoothLoss(pc0_downsampled, pc0_mask_downsampled)
-    # smooth_loss = torch.tensor(0.0, device=est_flow.device)
-
-    
-
-
 
     res_loss = {
         'chamfer_dis': chamfer_dis,

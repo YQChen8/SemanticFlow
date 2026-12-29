@@ -1,37 +1,17 @@
 #!/bin/bash
-#SBATCH -J seflow
-#SBATCH --gpus 4 -C "fat"
-#SBATCH -t 3-00:00:00
-#SBATCH --mail-type=END,FAIL
-#SBATCH --mail-user=qingwen@kth.se
-#SBATCH --output /proj/berzelius-2023-154/users/x_qinzh/seflow/logs/slurm/%J_seflow.out
-#SBATCH --error  /proj/berzelius-2023-154/users/x_qinzh/seflow/logs/slurm/%J_seflow.err
+#SBATCH --job-name=semanticflow
+#SBATCH --gpus=1
+#SBATCH --cpus-per-task=8
+#SBATCH --time=3-00:00:00
 
-cd /proj/berzelius-2023-154/users/x_qinzh/seflow
+# Submit from the repository root with the seflow environment active.
+set -euo pipefail
+cd "${SLURM_SUBMIT_DIR:-$PWD}"
+: "${SENSOR:?Set SENSOR to the processed directory containing train and val.}"
 
-SOURCE="/proj/berzelius-2023-154/users/x_qinzh/data/av2/preprocess_v2"
-DEST="/scratch/local/av2"
-SUBDIRS=("sensor/train" "sensor/val")
-
-start_time=$(date +%s)
-for dir in "${SUBDIRS[@]}"; do
-    mkdir -p "${DEST}/${dir}"
-    find "${SOURCE}/${dir}" -type f -print0 | xargs -0 -n1 -P16 cp -t "${DEST}/${dir}" &
-done
-wait
-end_time=$(date +%s)
-elapsed=$((end_time - start_time))
-echo "Copy ${SOURCE} to ${DEST} Total time: ${elapsed} seconds"
-echo "Start training..."
-
-# ====> paper model = seflow_official
-# /proj/berzelius-2023-154/users/x_qinzh/mambaforge/envs/seflow/bin/python train.py \
-#     slurm_id=$SLURM_JOB_ID wandb_mode=online train_data=/scratch/local/av2/sensor/train val_data=/scratch/local/av2/sensor/val \
-#     num_workers=16 model=deflow lr=2e-6 epochs=50 batch_size=20 "model.target.num_iters=2" "model.val_monitor=val/Dynamic/Mean" \
-#     loss_fn=seflowLoss "add_seloss={chamfer_dis: 1.0, static_flow_loss: 1.0, dynamic_chamfer_dis: 1.0, cluster_based_pc0pc1: 1.0}"
-
-# ====> leaderboard model = seflow_best
-/proj/berzelius-2023-154/users/x_qinzh/mambaforge/envs/seflow/bin/python train.py \
-    slurm_id=$SLURM_JOB_ID wandb_mode=online train_data=/scratch/local/av2/sensor/train val_data=/scratch/local/av2/sensor/val \
-    num_workers=16 model=deflow lr=2e-4 epochs=9 batch_size=16 "model.target.num_iters=2" "model.val_monitor=val/Dynamic/Mean" \
-    loss_fn=seflowLoss "add_seloss={chamfer_dis: 1.0, static_flow_loss: 1.0, dynamic_chamfer_dis: 1.0, cluster_based_pc0pc1: 1.0}"
+python train.py slurm_id="${SLURM_JOB_ID:-0}" wandb_mode=offline \
+    train_data="$SENSOR/train" val_data="$SENSOR/val" \
+    num_workers="${SLURM_CPUS_PER_TASK:-8}" model=deflow model.target.num_iters=2 \
+    lr=2e-4 epochs=1000 batch_size=2 model.val_monitor=val/Dynamic/Mean loss_fn=seflowLoss \
+    'add_seloss={chamfer_dis:1.0,static_flow_loss:1.0,dynamic_chamfer_dis:1.0,cluster_based_pc0pc1:1.0,rigid_loss:1.0,smooth_loss:0.5,mask_loss:0.0,bf_mask_loss:0.1,fg_consistent:5.0}' \
+    "$@"

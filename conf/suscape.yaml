@@ -1,0 +1,12 @@
+defaults:
+  - hydra: default
+  - model: deflow
+  - geometry
+  - _self_
+
+checkpoint: ???
+pcd_dir: ???
+pose_dir: ???
+output_dir: output_suscape
+seed: 42069
+output: suscape

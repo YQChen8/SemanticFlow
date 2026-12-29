@@ -1,0 +1,36 @@
+# Only include source files and configuration in the image.
+*
+!.dockerignore
+!Dockerfile
+!LICENSE
+!*.md
+!*.yaml
+!*.py
+!assets/
+assets/*
+!assets/README.md
+!assets/docs/
+assets/docs/*
+!assets/docs/index_eval_v2.pkl
+!assets/cuda/
+!assets/slurm/
+!conf/
+!dataprocess/
+!pointnet2/
+!src/
+!tests/
+!tools/
+**/__pycache__/
+**/build/
+**/dist/
+**/*.egg-info/
+**/*.so
+**/*.pyc
+**/*.ckpt
+**/*.pt
+**/*.pth
+**/*.h5
+**/*.hdf5
+**/*.log
+**/.env*
+**/* copy*.py

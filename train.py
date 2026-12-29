@@ -14,7 +14,7 @@
 import torch
 from torch.utils.data import DataLoader
 import lightning.pytorch as pl
-from lightning.pytorch.loggers import TensorBoardLogger, WandbLogger
+from lightning.pytorch.loggers import CSVLogger, WandbLogger
 from lightning.pytorch.callbacks import (
     LearningRateMonitor,
     ModelCheckpoint
@@ -29,8 +29,14 @@ from src.dataset import HDF5Dataset, collate_fn_pad
 from src.trainer import ModelWrapper
 
 def precheck_cfg_valid(cfg):
-    if cfg.loss_fn == 'seflowLoss' and cfg.add_seloss is None:
-        raise ValueError("Please specify the self-supervised loss items for seflowLoss.")
+    if cfg.wandb_mode not in ('offline', 'online', 'disabled'):
+        raise ValueError('wandb_mode must be offline, online or disabled.')
+    if cfg.loss_fn == 'seflowLoss' and not cfg.add_seloss:
+        raise ValueError("Pass add_seloss from the training example in README.md.")
+    if cfg.loss_fn == 'seflowLoss' and (
+        cfg.model.name != 'deflow' or cfg.model.target.decoder_option != 'gru'
+    ):
+        raise ValueError("seflowLoss requires the instance masks of the DeFlow GRU decoder.")
     
     grid_size = [(cfg.point_cloud_range[3] - cfg.point_cloud_range[0]) * (1/cfg.voxel_size[0]),
                  (cfg.point_cloud_range[4] - cfg.point_cloud_range[1]) * (1/cfg.voxel_size[1]),
@@ -75,16 +81,13 @@ def main(cfg):
     cfg.gpus = torch.cuda.device_count() if torch.cuda.is_available() else 0
 
     output_dir = HydraConfig.get().runtime.output_dir
-    # overwrite logging folder name for SSL.
+    # Keep the SSL run and checkpoint names within the original Hydra output directory.
     if cfg.loss_fn == 'seflowLoss':
         cfg.output = cfg.output.replace(cfg.model.name, "seflow")
-        output_dir = output_dir.replace(cfg.model.name, "seflow")
         method_name = "seflow"
     else:
         method_name = cfg.model.name
 
-    # FIXME: hydra output_dir with ddp run will mkdir in the parent folder. Looks like PL and Hydra trying to fix in lib.
-    # print(f"Output Directory: {output_dir} in gpu rank: {torch.cuda.current_device()}")
     Path(os.path.join(output_dir, "checkpoints")).mkdir(parents=True, exist_ok=True)
     
     cfg = DictConfig(OmegaConf.to_container(cfg, resolve=True))
@@ -105,19 +108,17 @@ def main(cfg):
 
     if cfg.wandb_mode != "disabled":
         logger = WandbLogger(save_dir=output_dir,
-                            entity="wy138148168-southern-university-of-science-technology",
                             project=f"{cfg.wandb_project_name}", 
                             name=f"{cfg.output}",
                             offline=(cfg.wandb_mode == "offline"),
                             log_model=(True if cfg.wandb_mode == "online" else False))
         logger.watch(model, log_graph=False)
     else:
-        # check local tensorboard logging: tensorboard --logdir logs/jobs/{log folder}
-        logger = TensorBoardLogger(save_dir=output_dir, name="logs")
+        logger = CSVLogger(save_dir=output_dir, name="logs")
 
 
     trainer = pl.Trainer(logger=logger,
-                         log_every_n_steps=50,
+                         log_every_n_steps=cfg.log_every,
                          accelerator="gpu",
                          devices=cfg.gpus,
                          check_val_every_n_epoch=cfg.val_every,
@@ -130,7 +131,7 @@ def main(cfg):
     
     if trainer.global_rank == 0:
         print("\n"+"-"*40)
-        print("Initiating wandb and trainer successfully.  ^V^ ")
+        print(f"Logging with {type(logger).__name__}.")
         print(f"We will use {cfg.gpus} GPUs to train the model. Check the checkpoints in {output_dir} checkpoints folder.")
         print("Total Train Dataset Size: ", len(train_dataset))
         if cfg.add_seloss is not None and cfg.loss_fn == 'seflowLoss':
@@ -140,7 +141,8 @@ def main(cfg):
 
     # NOTE(Qingwen): search & check: def training_step(self, batch, batch_idx)
     trainer.fit(model, train_dataloaders = train_loader, val_dataloaders = val_loader, ckpt_path = cfg.checkpoint)
-    wandb.finish()
+    if cfg.wandb_mode != "disabled":
+        wandb.finish()
 
 if __name__ == "__main__":
     main()

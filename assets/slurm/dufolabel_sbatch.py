@@ -8,51 +8,39 @@
 # Reference: 
 #   * ZeroFlow data sbatch: https://github.com/kylevedder/zeroflow/blob/master/data_prep_scripts/split_nsfp_jobs_sbatch.py
 
-# Run with following commands (only train need to be processed with dufo label)
-- python assets/slurm/dufolabel_sbatch.py --split 50 --total 700 --interval 1 --data_dir /home/kin/data/av2/preprocess/sensor/train --data_mode train
-- python assets/slurm/dufolabel_sbatch.py --split 100 --total 800  --interval 2 --data_dir /proj/berzelius-2023-154/users/x_qinzh/dataset/waymo/fix_preprocess/train
+Submit from the repository root with the seflow environment active.
+Use --dry_run to print the commands without submitting jobs.
 """
 
-import fire, time, os
-def main(
-    data_dir: str = "/proj/berzelius-2023-154/users/x_qinzh/av2/preprocess/sensor/train",
-    split: int = 50,
-    total: int = 2001,
-    interval: int = 1,
-):
-    # +1 因为range是左闭右开
-    for i in range(0, total+1, split):
-        scene_range = [i , min(i + split, total+1)]
-        print(scene_range)
-        sbatch_file_content = \
-        f"""#!/bin/bash
-#SBATCH -J pack_{scene_range[0]}_{scene_range[1]}
-#SBATCH --gpus 0
-#SBATCH --cpus-per-task 32
-#SBATCH --mem 64G
-#SBATCH --mincpus=32
-#SBATCH -t 1-00:00:00
-#SBATCH --mail-type=END,FAIL
-#SBATCH --mail-user=qingwen@kth.se
-#SBATCH --output /proj/berzelius-2023-154/users/x_qinzh/seflow/logs/slurm/0_lidar/%J_{scene_range[0]}_{scene_range[1]}.out
-#SBATCH --error  /proj/berzelius-2023-154/users/x_qinzh/seflow/logs/slurm/0_lidar/%J_{scene_range[0]}_{scene_range[1]}.err
+import shlex
+import subprocess
+import sys
+from pathlib import Path
 
-cd /proj/berzelius-2023-154/users/x_qinzh/seflow
-export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:/proj/berzelius-2023-154/users/x_qinzh/mambaforge/lib
+import fire
 
-/proj/berzelius-2023-154/users/x_qinzh/mambaforge/envs/seflow/bin/python process.py \\
-    --data_dir {data_dir} \\
-    --interval {interval} \\
-    --scene_range {scene_range[0]},{scene_range[1]}
 
-        """
-        # run command sh sbatch_file_content
-        with open(f"tmp_sbatch.sh", "w") as f:
-            f.write(sbatch_file_content)
-        print(f"Write sbatch file: tmp_sbatch.sh")
-        os.system(f"sbatch tmp_sbatch.sh")
+def main(data_dir: str, total: int, split: int = 50, interval: int = 1, dry_run: bool = False):
+    """Split a total number of scenes into half-open ranges for process.py."""
+    if min(total, split, interval) < 1:
+        raise ValueError("total, split and interval must all be positive.")
+    data_dir = Path(data_dir).resolve()
+    if not (data_dir / "index_total.pkl").is_file():
+        raise FileNotFoundError(f"Missing index_total.pkl under {data_dir}.")
+    script = Path(__file__).resolve().parents[2] / "process.py"
 
-if __name__ == '__main__':
-    start_time = time.time()
+    for start in range(0, total, split):
+        end = min(start + split, total)
+        command = shlex.join([
+            sys.executable, str(script), "--data_dir", str(data_dir),
+            "--interval", str(interval), "--scene_range", f"[{start},{end}]",
+        ])
+        args = ["sbatch", f"--job-name=dufo_{start}_{end}", "--cpus-per-task=32",
+                "--mem=64G", "--time=1-00:00:00", "--wrap", command]
+        print(shlex.join(args))
+        if not dry_run:
+            subprocess.run(args, check=True)
+
+
+if __name__ == "__main__":
     fire.Fire(main)
-    print(f"\nTime used: {(time.time() - start_time)/60:.2f} mins")

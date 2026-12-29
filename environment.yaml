@@ -2,6 +2,7 @@ name: seflow
 channels:
   - conda-forge
   - pytorch
+  - nvidia
 dependencies:
   - python=3.8
   - pytorch::pytorch=2.0.0
@@ -17,6 +18,7 @@ dependencies:
   - scipy
   - tqdm
   - h5py
+  - rich
   - wandb
   - omegaconf
   - hydra-core
@@ -32,7 +34,7 @@ dependencies:
     - dufomap==1.0.0
 
 # Reason about the version fixed:
-# setuptools==68.5.1: https://github.com/aws-neuron/aws-neuron-sdk/issues/893
+# setuptools==69.5.1: https://github.com/aws-neuron/aws-neuron-sdk/issues/893
 # mkl==2024.0.0: https://github.com/pytorch/pytorch/issues/123097#issue-2218541307
 # av2==0.2.1: in case other version deleted some functions.
 # lightning==2.0.1: https://stackoverflow.com/questions/76647518/how-to-fix-error-cannot-import-name-modelmetaclass-from-pydantic-main
