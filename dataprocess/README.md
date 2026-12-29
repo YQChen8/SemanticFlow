@@ -1,153 +1,112 @@
-Dataset
----
+# Preparing scene flow data
 
-README for downloading and preprocessing the dataset. We includes waymo, argoverse 2.0 and nuscenes dataset in our project.
+[SemanticFlow](../README.md) reads one HDF5 file per scene. This directory provides converters for [Argoverse 2 Sensor](#argoverse-2-sensor) and [Waymo](#waymo). The [nuScenes](https://www.nuscenes.org/nuscenes#download) converter is an empty placeholder in this release.
 
-- [Download](#download): includes how to download the dataset.
-- [Process](#process): run script to preprocess the dataset.
-
-We've updated the process dataset for:
-
-- [x] Argoverse 2.0: check [here](#argoverse-20). The process script Involved from [DeFlow](https://github.com/KTH-RPL/DeFlow).
-- [x] Waymo: check [here](#waymo-dataset). The process script was involved from [SeFlow](https://github.com/KTH-RPL/SeFlow).
-- [ ] nuScenes: done coding, public after review. Will be involved later by another paper.
-
-If you want to use all datasets above, there is a specific process environment in [envprocess.yml](../envprocess.yml) to install all the necessary packages. As Waymo package have different configuration and conflict with the main environment. Setup through the following command:
+Use the separate [preprocessing environment](../envprocess.yaml) to keep the Waymo dependencies isolated from training. Run the commands from the SemanticFlow repository root. Replace the example paths with your own and use fresh output directories.
 
 ```bash
-conda env create -f envprocess.yml
+conda env create -f envprocess.yaml
 conda activate dataprocess
 ```
 
-## Download
+## Argoverse 2 Sensor
 
-### Argoverse 2.0
-
-Install their download tool:
-```bash
-mamba install s5cmd -c conda-forge
-```
-
-Download the dataset:
-```bash
-# train is really big (750): totally 966 GB
-s5cmd --no-sign-request cp "s3://argoverse/datasets/av2/sensor/train/*" sensor/train
-
-# val (150) and test (150): totally 168GB + 168GB
-s5cmd --no-sign-request cp "s3://argoverse/datasets/av2/sensor/val/*" sensor/val
-s5cmd --no-sign-request cp "s3://argoverse/datasets/av2/sensor/test/*" sensor/test
-
-# for local and online eval mask from official repo
-s5cmd --no-sign-request cp "s3://argoverse/tasks/3d_scene_flow/zips/*" .
-```
-
-Then to quickly pre-process the data, we can [read these commands](#process) on how to generate the pre-processed data for training and evaluation. This will take around 0.5-2 hour for the whole dataset (train & val) based on how powerful your CPU is.
-
-More [self-supervised data in AV2 LiDAR only](https://www.argoverse.org/av2.html#lidar-link), note: It **does not** include **imagery or 3D annotations**. The dataset is designed to support research into self-supervised learning in the lidar domain, as well as point cloud forecasting.
-```bash
-# train is really big (16000): totally 4 TB
-s5cmd --no-sign-request cp "s3://argoverse/datasets/av2/lidar/train/*" lidar/train
-
-# val (2000): totally 0.5 TB
-s5cmd --no-sign-request cp "s3://argoverse/datasets/av2/lidar/val/*" lidar/val
-
-# test (2000): totally 0.5 TB
-s5cmd --no-sign-request cp "s3://argoverse/datasets/av2/lidar/test/*" lidar/test
-``` 
-
-#### Dataset frames
-
-<!-- Note that some frames in LiDAR don't have any point cloud.... we didn't remove them in the total num. -->
-
-| Dataset      | # Total Scene | # Total Frames |
-| ------------ | ------------- | -------------- |
-| Sensor/train | 750           | 110071         |
-| Sensor/val   | 150           | 23547          |
-| Sensor/test  | 150           | 23574          |
-| LiDAR/train  | 16000         | -              |
-| LiDAR/val    | 2000          | 597590         |
-| LiDAR/test   | 2000          | 597575         |
-
-### nuScenes
-
-You need sign up an account at [nuScenes](https://www.nuscenes.org/) to download the dataset from [https://www.nuscenes.org/nuscenes#download](https://www.nuscenes.org/nuscenes#download) Full dataset (v1.0), you can choose to download lidar only. Click donwload mini split and unzip the file to the `nuscenes` folder if you want to test.
-
-![](../assets/docs/nuscenes.png)
-
-
-### Waymo Dataset
-
-To download the Waymo dataset, you need to register an account at [Waymo Open Dataset](https://waymo.com/open/). You also need to install gcloud SDK and authenticate your account. Please refer to [this page](https://cloud.google.com/sdk/docs/install) for more details. 
-
-For cluster without root user, check [here sdk tar gz](https://cloud.google.com/sdk/docs/downloads-versioned-archives).
-
-Website to check their file: [https://console.cloud.google.com/storage/browser/waymo_open_dataset_scene_flow](https://console.cloud.google.com/storage/browser/waymo_open_dataset_scene_flow)
-
-The thing we need is all things about `lidar`, to download the data, you can use the following command:
+If you already have the [AV2 Sensor dataset](https://www.argoverse.org/av2.html), set `AV2` to the parent of `sensor/`. Place the official `val-masks.zip` and, for test data, `test-masks.zip` in `$AV2/3d_scene_flow/`.
 
 ```bash
-gsutil -m cp -r "gs://waymo_open_dataset_scene_flow/valid" .
-gsutil -m cp -r "gs://waymo_open_dataset_scene_flow/train" .
+AV2=/absolute/path/to/av2
 ```
 
-And flowlabel data can be downloaded here with ground segmentation by HDMap follow the same style of [ZeroFlow](https://github.com/kylevedder/zeroflow/blob/master/data_prep_scripts/waymo/extract_flow_and_remove_ground.py).
+<details>
+<summary>Download the raw logs and masks with s5cmd</summary>
 
-You can download the processed map folder here to free yourself downloaded another type of data again:
+The training and validation splits together exceed 1 TB before preprocessing. Download only the splits you need.
 
 ```bash
-wget https://zenodo.org/records/13744999/files/waymo_map.tar.gz
-tar -xvf waymo_map.tar.gz -C /home/kin/data/waymo/flowlabel
-# you will see there is a `map` folder in the `flowlabel` folder now.
+conda install -c conda-forge s5cmd
+mkdir -p "$AV2/sensor/train" "$AV2/sensor/val" "$AV2/3d_scene_flow"
+s5cmd --no-sign-request cp 's3://argoverse/datasets/av2/sensor/train/*' "$AV2/sensor/train/"
+s5cmd --no-sign-request cp 's3://argoverse/datasets/av2/sensor/val/*' "$AV2/sensor/val/"
+s5cmd --no-sign-request cp 's3://argoverse/tasks/3d_scene_flow/zips/*' "$AV2/3d_scene_flow/"
 ```
 
-#### Dataset frames
+For the test split, substitute `test` for `val` in the directory and download commands. The separate [AV2 LiDAR collection](https://www.argoverse.org/av2.html#lidar-link) provides additional unlabeled scans and has different map and annotation coverage.
 
-| Dataset | # Total Scene | # Total Frames |
-| ------- | ------------- | -------------- |
-| train   | 799           | 155687         |
-| val     | 203           | 39381          |
+</details>
 
-## Process
-This directory contains the scripts to preprocess the datasets. 
-
-- `extract_av2.py`: Process the datasets in Argoverse 2.0.
-- `extract_nus.py`: Process the datasets in nuScenes.
-- `extract_waymo.py`: Process the datasets in Waymo.
-
-Example Running command:`
-```bash
-# av2:
-python dataprocess/extract_av2.py --av2_type sensor --data_mode train --argo_dir /home/kin/data/av2 --output_dir /home/kin/data/av2/preprocess
-
-# waymo:
-python dataprocess/extract_waymo.py --mode train --flow_data_dir /home/kin/data/waymo/flowlabel --map_dir /home/kin/data/waymo/flowlabel/map --output_dir /home/kin/data/waymo/preprocess  --nproc 48
-```
-
-All these preprocess scripts will generate the same format `.h5` file. The file contains the following in codes:
-
-File: `[*:logid].h5` file named in logid. Every timestamp is the key of group (f[key]).
-
-```python
-def process_log(data_dir: Path, log_id: str, output_dir: Path, n: Optional[int] = None) :
-    def create_group_data(group, pc, gm, pose, flow_0to1=None, flow_valid=None, flow_category=None, ego_motion=None):
-        group.create_dataset('lidar', data=pc.astype(np.float32))
-        group.create_dataset('ground_mask', data=gm.astype(bool))
-        group.create_dataset('pose', data=pose.astype(np.float32))
-        if flow_0to1 is not None:
-            # ground truth flow information
-            group.create_dataset('flow', data=flow_0to1.astype(np.float32))
-            group.create_dataset('flow_is_valid', data=flow_valid.astype(bool))
-            group.create_dataset('flow_category_indices', data=flow_category.astype(np.uint8))
-            group.create_dataset('ego_motion', data=ego_motion.astype(np.float32))
-```
-
-After preprocessing, all data can use the same dataloader to load the data. As already in our DeFlow code.
-
-Or you can run testing file to visualize the data. 
+Convert the logs with [extract_av2.py](extract_av2.py). Adjust `--nproc` to suit your CPU and memory.
 
 ```bash
-# view gt flow
-python tools/visualization.py --data_dir /home/kin/data/av2/preprocess/sensor/mini --res_name flow
+python dataprocess/extract_av2.py --av2_type sensor --data_mode train \
+  --argo_dir "$AV2" --output_dir "$AV2/preprocess" --nproc 4
 
-python tools/visualization.py --data_dir /home/kin/data/waymo/preprocess/val --res_name flow
+python dataprocess/extract_av2.py --av2_type sensor --data_mode val \
+  --argo_dir "$AV2" --output_dir "$AV2/preprocess" --nproc 4 \
+  --mask_dir "$AV2/3d_scene_flow"
 ```
+
+The converter adds `sensor/<split>` to `--output_dir`. For validation and test, the matching mask archive supplies the evaluation timestamps. If the archive is missing, the converter skips `index_eval.pkl`. Check the output before starting a long job.
+
+```bash
+SENSOR="$AV2/preprocess/sensor"
+ls "$SENSOR/train/index_total.pkl" "$SENSOR/val/index_total.pkl" "$SENSOR/val/index_eval.pkl"
+```
+
+## Waymo
+
+Request access to the [Waymo Open Dataset](https://waymo.com/open/), install the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) and authenticate an account with access to the [scene flow bucket](https://console.cloud.google.com/storage/browser/waymo_open_dataset_scene_flow). The commands below use the preprocessed map archive from [Zenodo](https://zenodo.org/records/13744999).
+
+```bash
+WAYMO=/absolute/path/to/waymo
+mkdir -p "$WAYMO/flowlabel"
+gsutil -m cp -r gs://waymo_open_dataset_scene_flow/train "$WAYMO/flowlabel/"
+gsutil -m cp -r gs://waymo_open_dataset_scene_flow/valid "$WAYMO/flowlabel/"
+wget -O "$WAYMO/waymo_map.tar.gz" https://zenodo.org/records/13744999/files/waymo_map.tar.gz
+tar -xzf "$WAYMO/waymo_map.tar.gz" -C "$WAYMO/flowlabel"
+```
+
+[extract_waymo.py](extract_waymo.py) reads `<flow_data_dir>/<mode>` and writes `<output_dir>/<mode>`. Use `--mode valid` for the downloaded validation folder.
+
+```bash
+python dataprocess/extract_waymo.py --mode train \
+  --flow_data_dir "$WAYMO/flowlabel" --map_dir "$WAYMO/flowlabel/map" \
+  --output_dir "$WAYMO/preprocess" --nproc 4
+```
+
+## Inspect the output
+
+Each `<scene_id>.h5` groups frames by timestamp. The [index builder](misc_data.py) writes scene and timestamp pairs to `index_total.pkl`. The [data loader](../src/dataset.py) uses those pairs to select consecutive scans.
+
+| Fields | Contents |
+| --- | --- |
+| `lidar`, `ground_mask`, `pose` | Points, ground flags and sensor pose |
+| `flow`, `flow_is_valid`, `flow_category_indices`, `ego_motion` | Ground truth where available |
+| `eval_mask` | Points selected by the AV2 evaluation mask |
+| `dufo_label`, `label` | Motion and cluster pseudo-labels added by [process.py](../process.py) |
+
+To inspect ground-truth flow on a machine with a display, switch back to the training environment and open a split with flow labels.
+
+```bash
+conda activate seflow
+python tools/visualization.py --data_dir "$SENSOR/val" --res_name flow
+```
+
+<details>
+<summary>Scene and frame counts from the original preprocessing notes</summary>
+
+| Collection | Split | Scenes | Frames |
+| --- | --- | ---: | ---: |
+| AV2 Sensor | train | 750 | 110,071 |
+| AV2 Sensor | val | 150 | 23,547 |
+| AV2 Sensor | test | 150 | 23,574 |
+| AV2 LiDAR | train | 16,000 | — |
+| AV2 LiDAR | val | 2,000 | 597,590 |
+| AV2 LiDAR | test | 2,000 | 597,575 |
+| Waymo | train | 799 | 155,687 |
+| Waymo | valid | 203 | 39,381 |
+
+</details>
+
+The AV2 converter follows [DeFlow](https://github.com/KTH-RPL/DeFlow). The Waymo pipeline builds on [SeFlow](https://github.com/KTH-RPL/SeFlow) and the map-based ground removal in [ZeroFlow](https://github.com/kylevedder/zeroflow).
+
+[Continue to pseudo-label generation and training](../README.md#prepare-the-scans)
