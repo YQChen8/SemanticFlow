@@ -6,7 +6,8 @@ https://github.com/kylevedder/zeroflow/blob/master/models/fast_flow_3d.py
 with slightly modification to have unified format with all benchmark.
 """
 
-import dztimer, torch
+import torch
+from .timing import Timing
 import torch.nn as nn
 
 from .basic.unet import FastFlow3DUNet
@@ -28,7 +29,7 @@ class FastFlow3D(nn.Module):
         self.backbone = FastFlow3DUNet()
         self.head = LinearDecoder()
 
-        self.timer = dztimer.Timing()
+        self.timer = Timing()
         self.timer.start("Total")
         
     def load_from_checkpoint(self, ckpt_path):

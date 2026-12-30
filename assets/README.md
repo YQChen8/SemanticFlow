@@ -1,6 +1,8 @@
 # Running SemanticFlow
 
-Start with the [installation guide](../README.md#set-up-the-environment). These commands use the repository root as the working directory.
+For a single pair on CPU, use the [inference quick start](../README.md#try-the-av2-v2-weights). It does not require these extensions.
+
+For the full training and evaluation pipeline, start with the [installation guide](../README.md#set-up-the-environment). These commands use the repository root as the working directory.
 
 ## Check the environment
 

@@ -1,5 +1,6 @@
 # Copyright (c) OpenMMLab. All rights reserved.
-# Modified from MMCV to load the standalone scatter extension with an inline loader.
+# Modified from MMCV for lazy CUDA loading and CPU voxel reductions.
+from functools import lru_cache
 from typing import Any, List, Optional, Tuple
 
 import torch
@@ -15,9 +16,9 @@ def load_ext(name, funcs):
         assert hasattr(ext, fun), f'{fun} miss in module {name}'
     return ext
 
-ext_module = load_ext(
-    '_ext',
-    ['dynamic_point_to_voxel_forward', 'dynamic_point_to_voxel_backward'])
+@lru_cache(maxsize=1)
+def _extension():
+    return load_ext('_ext', ['dynamic_point_to_voxel_forward', 'dynamic_point_to_voxel_backward'])
 
 
 class _DynamicScatter(Function):
@@ -43,7 +44,7 @@ class _DynamicScatter(Function):
             reduced from input features that share the same voxel coordinates.
             The second is voxel coordinates with shape [M, ndim].
         """
-        results = ext_module.dynamic_point_to_voxel_forward(
+        results = _extension().dynamic_point_to_voxel_forward(
             feats, coors, reduce_type)
         (voxel_feats, voxel_coors, point2voxel_map,
          voxel_points_count) = results
@@ -62,13 +63,36 @@ class _DynamicScatter(Function):
         grad_feats = torch.zeros_like(feats)
         # TODO: whether to use index put or use cuda_backward
         # To use index put, need point to voxel index
-        ext_module.dynamic_point_to_voxel_backward(
+        _extension().dynamic_point_to_voxel_backward(
             grad_feats, grad_voxel_feats.contiguous(), feats, voxel_feats,
             point2voxel_map, voxel_points_count, ctx.reduce_type)
         return grad_feats, None, None
 
 
-dynamic_scatter = _DynamicScatter.apply
+def dynamic_scatter(feats, coors, reduce_type='max'):
+    if feats.device.type != 'cpu':
+        return _DynamicScatter.apply(feats, coors, reduce_type)
+
+    # The extension drops negative coordinates and returns sorted voxel rows.
+    valid = (coors >= 0).all(dim=1)
+    if not valid.all():
+        feats, coors = feats[valid], coors[valid]
+    if coors.shape[0] == 0:
+        return feats, coors
+
+    voxels, inverse, counts = torch.unique(
+        coors, dim=0, sorted=True, return_inverse=True, return_counts=True)
+    output = feats.new_zeros((voxels.shape[0], feats.shape[1]))
+    if reduce_type == 'max':
+        output.scatter_reduce_(0, inverse[:, None].expand_as(feats), feats,
+                               reduce='amax', include_self=False)
+    elif reduce_type in ('sum', 'mean'):
+        output.index_add_(0, inverse, feats)
+        if reduce_type == 'mean':
+            output.div_(counts[:, None].to(feats.dtype))
+    else:
+        raise ValueError("Unknown voxel reduction: " + reduce_type)
+    return output, voxels
 
 
 class DynamicScatter(nn.Module):

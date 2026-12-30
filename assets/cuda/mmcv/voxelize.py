@@ -1,5 +1,6 @@
 # Copyright (c) OpenMMLab. All rights reserved.
-# Modified from MMCV to load the standalone voxelization extension with an inline loader.
+# Modified from MMCV for lazy CUDA loading and CPU dynamic voxelization.
+from functools import lru_cache
 from typing import Any, List, Tuple, Union
 
 import torch
@@ -15,8 +16,21 @@ def load_ext(name, funcs):
         assert hasattr(ext, fun), f'{fun} miss in module {name}'
     return ext
 
-ext_module = load_ext(
-    '_ext', ['dynamic_voxelize_forward', 'hard_voxelize_forward'])
+@lru_cache(maxsize=1)
+def _extension():
+    return load_ext('_ext', ['dynamic_voxelize_forward', 'hard_voxelize_forward'])
+
+
+def _dynamic_voxelize_cpu(points, voxel_size, coors_range):
+    """Match the CUDA kernel's floor, half-open grid bounds and ZYX order."""
+    step = torch.as_tensor(voxel_size, dtype=torch.float32, device=points.device)
+    bounds = torch.as_tensor(coors_range, dtype=torch.float32, device=points.device)
+    grid = torch.floor((bounds[3:] - bounds[:3]) / step + 0.5)
+    xyz = torch.floor((points[:, :3] - bounds[:3]) / step)
+    valid = ((xyz >= 0) & (xyz < grid)).all(dim=1)
+    # Keep one row per input. DynamicVoxelizer maps valid rows back to the scan.
+    xyz[~valid] = -1
+    return xyz.flip(1).to(torch.int32)
 
 
 class _Voxelization(Function):
@@ -64,6 +78,12 @@ class _Voxelization(Function):
             shape of [M, 3]. The last is number of point per voxel with the
             shape of [M], which only returned when max_points != -1.
         """
+        if points.device.type == 'cpu':
+            if max_points != -1 and max_voxels != -1:
+                raise NotImplementedError("CPU inference only supports dynamic voxelization.")
+            return _dynamic_voxelize_cpu(points, voxel_size, coors_range)
+
+        ext_module = _extension()
         if max_points == -1 or max_voxels == -1:
             coors = points.new_zeros(size=(points.size(0), 3), dtype=torch.int)
             ext_module.dynamic_voxelize_forward(

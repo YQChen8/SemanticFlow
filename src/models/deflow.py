@@ -10,7 +10,8 @@
 """
 
 import torch.nn as nn
-import dztimer, torch
+import torch
+from .timing import Timing
 
 from .basic.unet import FastFlow3DUNet
 from .basic.encoder import DynamicEmbedder
@@ -37,7 +38,7 @@ class DeFlow(nn.Module):
         else:
             raise ValueError("decoder_option must be gru or linear.")
 
-        self.timer = dztimer.Timing()
+        self.timer = Timing()
         self.timer.start("Total")
 
     def load_from_checkpoint(self, ckpt_path):

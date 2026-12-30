@@ -2,7 +2,7 @@
 
 **A Self-Supervised Framework for Joint Scene Flow Prediction and Instance Segmentation in Dynamic Environments**
 
-[IEEE/RSJ IROS 2026 · pp. 10384–10391](https://doi.org/10.1109/IROS61738.2026.11776641) · [Free PDF](https://arxiv.org/pdf/2503.14837) · [DBLP](https://dblp.org/rec/conf/iros/ChenZH26) · [Data preparation](dataprocess/README.md) · [Training](#train)
+[IEEE/RSJ IROS 2026 · pp. 10384–10391](https://doi.org/10.1109/IROS61738.2026.11776641) · [Free PDF](https://arxiv.org/pdf/2503.14837) · [DBLP](https://dblp.org/rec/conf/iros/ChenZH26) · [AV2 v2 weights](https://github.com/YQChen8/SemanticFlow/releases/tag/av2-v2-e17) · [Data preparation](dataprocess/README.md) · [Training](#train)
 
 Which points in two LiDAR scans belong to the same moving car? SemanticFlow learns a joint answer from unlabeled scans. A coarse split between foreground and background gives the model a starting point. As it refines point motion, it also updates the instance masks.
 
@@ -11,6 +11,25 @@ Which points in two LiDAR scans belong to the same moving car? SemanticFlow lear
 [![A pair of scans goes through coarse segmentation, shared feature extraction and a two-head decoder](assets/docs/semanticflow.png)](https://arxiv.org/html/2503.14837v1)
 
 *Figure 2 of the [preprint](https://arxiv.org/html/2503.14837v1). The two prediction heads share a recurrent decoder. Object masks constrain the motion of points on the same object, and motion helps refine the masks.*
+
+## Try the AV2 v2 weights
+
+[**Download epoch 17 · 26.37 MiB**](https://github.com/YQChen8/SemanticFlow/releases/download/av2-v2-e17/semanticflow-av2-v2-e17.safetensors) · [Input format and verification](MODEL_CARD.md) · [SHA-256](https://github.com/YQChen8/SemanticFlow/releases/download/av2-v2-e17/SHA256SUMS)
+
+Run one synthetic pair on CPU with a standard PyTorch installation. This path uses three Python packages and needs no training checkpoint, dataset or compiled project extensions. The example was checked on Linux with Python 3.8 and PyTorch 2.0.
+
+```bash
+git clone https://github.com/YQChen8/SemanticFlow.git
+cd SemanticFlow
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+python -m pip install -r requirements-inference.txt
+curl -fLO https://github.com/YQChen8/SemanticFlow/releases/download/av2-v2-e17/semanticflow-av2-v2-e17.safetensors
+python infer.py --example --output prediction.npz
+```
+
+[`infer.py`](infer.py) verifies the download, then returns full displacement, AV2 v2 residual displacement and a per-pair instance slot for each of the 512 example points. To process your own scans, replace `--example` with `--input pair.npz` and give a fresh output name. The [model card](MODEL_CARD.md) documents all six input arrays and the comparison with a retained AV2 v2 export across 150 scenes.
 
 ## From the paper to this implementation
 
@@ -23,7 +42,7 @@ Which points in two LiDAR scans belong to the same moving car? SemanticFlow lear
 
 ## Set up the environment
 
-The [environment file](environment.yaml) specifies Python 3.8, PyTorch 2.0.0 and CUDA 11.7. Use an NVIDIA GPU and a matching CUDA toolkit with `nvcc`. Run the examples from the repository root.
+For training, GPU inference or the full evaluation pipeline, use the following setup. The [environment file](environment.yaml) specifies Python 3.8, PyTorch 2.0.0 and CUDA 11.7. Use an NVIDIA GPU and a matching CUDA toolkit with `nvcc`. Run the examples from the repository root.
 
 ```bash
 git clone --recursive https://github.com/YQChen8/SemanticFlow.git
@@ -68,14 +87,14 @@ python train.py model=deflow model.target.num_iters=2 \
 
 ## Evaluate a checkpoint
 
-[eval.py](eval.py) appends `av2_mode` to `dataset_path`. Give it the **parent** of the validation split and the path to a trained Lightning checkpoint.
+[eval.py](eval.py) appends `av2_mode` to `dataset_path`. Give it the **parent** of the validation split and the path to the released weights or a trusted Lightning training checkpoint.
 
 ```bash
-CHECKPOINT=/absolute/path/to/model.ckpt
+CHECKPOINT="$PWD/semanticflow-av2-v2-e17.safetensors"
 python eval.py checkpoint="$CHECKPOINT" dataset_path="$SENSOR" av2_mode=val
 ```
 
-For AV2 leaderboard v2 test exports, set `supervised_flag=false` for a self-supervised checkpoint. Check this setting against the training labels used before submitting any archive.
+For the AV2 v2 test split, follow the [full-split export guide](MODEL_CARD.md#full-split-export). The archived metadata and its `supervised_flag` setting are documented there.
 
 ## Export predictions
 

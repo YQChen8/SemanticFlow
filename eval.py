@@ -10,16 +10,14 @@
 # Description: Output the evaluation results, go for local evaluation or online evaluation
 """
 
-import torch
 from torch.utils.data import DataLoader
 import lightning.pytorch as pl
 from lightning.pytorch.loggers import WandbLogger
-from omegaconf import DictConfig
 import hydra, wandb
 from pathlib import Path
 from hydra.core.hydra_config import HydraConfig
 from src.dataset import HDF5Dataset
-from src.trainer import ModelWrapper
+from src.inference import load_for_export
 
 def precheck_cfg_valid(cfg):
     if cfg.av2_mode not in ("val", "test"):
@@ -43,14 +41,8 @@ def main(cfg):
     if not Path(cfg.checkpoint).is_file():
         raise FileNotFoundError(f"Checkpoint {cfg.checkpoint} does not exist.")
         
-    torch_load_ckpt = torch.load(cfg.checkpoint, map_location="cpu")
-    checkpoint_params = DictConfig(torch_load_ckpt["hyper_parameters"])
-    cfg.output = checkpoint_params.cfg.output + f"-e{torch_load_ckpt['epoch']}-{cfg.av2_mode}-v{cfg.leaderboard_version}"
-    cfg.model.update(checkpoint_params.cfg.model)
-    del torch_load_ckpt
- 
-    mymodel = ModelWrapper.load_from_checkpoint(cfg.checkpoint, cfg=cfg, eval=True)
-    print(f"\n---LOG[eval]: Loaded model from {cfg.checkpoint}. The backbone network is {checkpoint_params.cfg.model.name}.\n")
+    mymodel, frames = load_for_export(cfg)
+    print(f"Loaded {cfg.model.name} from {cfg.checkpoint}")
 
     logger = False
     if cfg.wandb_mode != "disabled":
@@ -63,7 +55,7 @@ def main(cfg):
 
     dataset = HDF5Dataset(
         Path(cfg.dataset_path) / cfg.av2_mode,
-        n_frames=checkpoint_params.cfg.get("num_frames", 2),
+        n_frames=frames,
         eval=True,
         leaderboard_version=cfg.leaderboard_version,
     )

@@ -53,3 +53,7 @@ README_Seflow.md
 
 # Figures referenced in the paper guide
 !assets/docs/*.png
+
+# Release weights, input scans and local predictions
+*.safetensors
+*.npz

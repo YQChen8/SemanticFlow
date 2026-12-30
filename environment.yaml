@@ -29,6 +29,7 @@ dependencies:
   - setuptools==69.5.1
   - pip:
     - open3d==0.18.0
+    - safetensors==0.5.3
     - dztimer
     - av2==0.2.1
     - dufomap==1.0.0

@@ -15,14 +15,12 @@ from pathlib import Path
 
 import hydra
 import lightning.pytorch as pl
-from omegaconf import DictConfig
-import torch
 from torch.utils.data import DataLoader, Subset
 
 from src.dataset import HDF5Dataset
 from src.frame_index import pair_indices
 from src.predictions import validate_flow_name
-from src.trainer import ModelWrapper
+from src.inference import load_for_export
 
 
 @hydra.main(version_base=None, config_path="conf", config_name="save")
@@ -36,12 +34,8 @@ def main(cfg):
     validate_flow_name(cfg.res_name)
     print(f"Writing {cfg.res_name} to the working copy at {cfg.dataset_path}.")
 
-    checkpoint_params = DictConfig(torch.load(cfg.checkpoint, map_location="cpu")["hyper_parameters"])
-    cfg.output = checkpoint_params.cfg.output
-    cfg.model.update(checkpoint_params.cfg.model)
-    model = ModelWrapper.load_from_checkpoint(cfg.checkpoint, cfg=cfg, eval=True)
-
-    dataset = HDF5Dataset(cfg.dataset_path, n_frames=checkpoint_params.cfg.get("num_frames", 2))
+    model, frames = load_for_export(cfg)
+    dataset = HDF5Dataset(cfg.dataset_path, n_frames=frames)
     pairs = Subset(dataset, pair_indices(dataset.data_index))
     if not pairs:
         raise ValueError("No consecutive scans found in the supplied split.")

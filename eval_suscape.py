@@ -7,12 +7,11 @@ from pathlib import Path
 import hydra
 import lightning.pytorch as pl
 import numpy as np
-from omegaconf import DictConfig
 import open3d as o3d
 import torch
 
 from src.predictions import restore_predictions
-from src.trainer import ModelWrapper
+from src.inference import load_for_export
 from tools.visualization_save import instance_colors, save_point_cloud
 
 
@@ -155,9 +154,8 @@ def main(cfg):
     if not Path(cfg.checkpoint).is_file():
         raise FileNotFoundError(f"Checkpoint {cfg.checkpoint} does not exist.")
 
-    params = DictConfig(torch.load(cfg.checkpoint, map_location="cpu")["hyper_parameters"])
-    cfg.model.update(params.cfg.model)
-    model = ModelWrapper.load_from_checkpoint(cfg.checkpoint, cfg=cfg, eval=True).cuda().eval()
+    model, _ = load_for_export(cfg)
+    model = model.cuda().eval()
     for i, batch in enumerate(prepare_batch(cfg.pcd_dir, cfg.pose_dir, batch_size=1)):
         scan, result = model.run_model_wo_ground_data(batch[0])
         if "masks0" not in result:
